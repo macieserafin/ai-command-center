@@ -1,0 +1,109 @@
+import { isFinishedRun, RUNS_PATH } from '@aicc/contracts';
+import type { StartRun } from '@aicc/contracts';
+import type { createRunStore } from '@aicc/storage';
+import type { FastifyInstance } from 'fastify';
+import { PassThrough } from 'node:stream';
+import { checkMutationOrigin } from './local-session.js';
+import type { createLocalSession } from './local-session.js';
+
+const idPattern = /^[a-f0-9-]{36}$/i;
+const maximumStreams = 32;
+
+export function registerRunRoutes(
+  app: FastifyInstance,
+  store: ReturnType<typeof createRunStore>,
+  session: ReturnType<typeof createLocalSession>,
+): void {
+  const streams = new Set<PassThrough>();
+
+  app.get<{ Querystring: { workspaceId?: string } }>(RUNS_PATH, async (request, reply) => {
+    const blocked = session.accept(request, reply);
+    if (blocked) return blocked;
+    const { workspaceId } = request.query;
+    if (!workspaceId || !idPattern.test(workspaceId)) return reply.code(400).send({ error: 'Workspace required' });
+    return reply.header('Cache-Control', 'no-store').send(store.list(workspaceId));
+  });
+
+  app.post<{ Body: StartRun }>(RUNS_PATH, {
+    schema: {
+      body: {
+        type: 'object', additionalProperties: false, required: ['workspaceId', 'prompt'],
+        properties: {
+          workspaceId: { type: 'string', pattern: idPattern.source },
+          prompt: { type: 'string', minLength: 1, maxLength: 2000 },
+        },
+      },
+    },
+  }, async (request, reply) => {
+    const blocked = checkMutationOrigin(request, reply) ?? session.accept(request, reply);
+    if (blocked) return blocked;
+    const key = request.headers['idempotency-key'];
+    const prompt = request.body.prompt.trim();
+    if (typeof key !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(key) || !prompt) {
+      return reply.code(400).send({ error: 'A task and an idempotency key are required' });
+    }
+    const result = store.enqueue({ workspaceId: request.body.workspaceId, prompt }, key, Date.now());
+    if (result.outcome === 'conflict') return reply.code(409).send({ error: 'Idempotency key already used' });
+    if (result.outcome === 'missing-workspace') return reply.code(404).send({ error: 'Workspace not found' });
+    return reply.header('Cache-Control', 'no-store').code(result.outcome === 'created' ? 202 : 200).send(result.run);
+  });
+
+  app.get<{ Params: { runId: string } }>(`${RUNS_PATH}/:runId/events`, async (request, reply) => {
+    const blocked = session.accept(request, reply);
+    if (blocked) return blocked;
+    const { runId } = request.params;
+    const run = store.get(runId);
+    if (!run) return reply.code(404).send({ error: 'Run not found' });
+
+    const header = request.headers['last-event-id'];
+    let cursor = 0;
+    if (header !== undefined) {
+      cursor = Number(header);
+      if (typeof header !== 'string' || !/^[1-9]\d*$/.test(header) || !Number.isSafeInteger(cursor) || !store.hasCursor(runId, cursor)) {
+        return reply.code(409).send({ error: 'Unknown event cursor' });
+      }
+    }
+    if (isFinishedRun(run.status) && store.events(runId, cursor).length === 0) {
+      return reply.header('Cache-Control', 'no-store').code(204).send();
+    }
+    if (streams.size >= maximumStreams) return reply.code(503).send({ error: 'Too many open event streams' });
+
+    const stream = new PassThrough();
+    let backpressure = false;
+    let lastActivity = Date.now();
+    streams.add(stream);
+
+    function pump(): void {
+      if (backpressure || stream.destroyed || stream.writableEnded) return;
+      try {
+        const latest = store.get(runId);
+        const events = store.events(runId, cursor);
+        for (const event of events) {
+          cursor = event.id;
+          lastActivity = Date.now();
+          backpressure = !stream.write(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`);
+          if (backpressure) return;
+        }
+        if (events.length < 100 && latest && isFinishedRun(latest.status)) stream.end();
+        else if (Date.now() - lastActivity >= 15000) {
+          lastActivity = Date.now();
+          backpressure = !stream.write(': keepalive\n\n');
+        }
+      } catch {
+        stream.destroy();
+      }
+    }
+
+    const timer = setInterval(pump, 200);
+    timer.unref();
+    stream.on('drain', () => { backpressure = false; pump(); });
+    stream.once('close', () => { clearInterval(timer); streams.delete(stream); });
+    reply.raw.once('close', () => stream.destroy());
+    queueMicrotask(pump);
+    return reply.type('text/event-stream; charset=utf-8').header('Cache-Control', 'no-store').send(stream);
+  });
+
+  app.addHook('preClose', async () => {
+    for (const stream of streams) stream.destroy();
+  });
+}

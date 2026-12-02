@@ -4,7 +4,8 @@ import type { createWorkspaceStore } from '@aicc/storage';
 import type { FastifyInstance } from 'fastify';
 import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute, parse } from 'node:path';
-import { checkMutationOrigin, createLocalSession } from './local-session.js';
+import { checkMutationOrigin } from './local-session.js';
+import type { createLocalSession } from './local-session.js';
 
 function isLocalAbsolute(path: string): boolean {
   return isAbsolute(path) && (process.platform !== 'win32' || /^[a-z]:[\\/]/i.test(path));
@@ -21,8 +22,11 @@ async function canonicalWorkspace(input: string): Promise<string | null> {
   }
 }
 
-export function registerWorkspaceRoutes(app: FastifyInstance, store: ReturnType<typeof createWorkspaceStore>): void {
-  const session = createLocalSession();
+export function registerWorkspaceRoutes(
+  app: FastifyInstance,
+  store: ReturnType<typeof createWorkspaceStore>,
+  session: ReturnType<typeof createLocalSession>,
+): void {
 
   app.post(SESSION_PATH, async (request, reply) => {
     const blocked = checkMutationOrigin(request, reply);

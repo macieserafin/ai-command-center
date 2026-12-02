@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const APPLICATION_ID = 0x41494343;
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 function pragmaInteger(db: DatabaseSync, pragma: 'application_id' | 'user_version'): number {
   return Number(db.prepare(`PRAGMA ${pragma}`).get()?.[pragma]);
@@ -41,7 +41,35 @@ function migrate(db: DatabaseSync): void {
         PRAGMA user_version = 1;
       `);
     }
-    databaseVersion(db);
+    if (databaseVersion(db) === 1) {
+      db.exec(`
+        CREATE TABLE runs (
+          id TEXT PRIMARY KEY NOT NULL,
+          workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+          idempotency_key TEXT NOT NULL,
+          prompt TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'interrupted')),
+          created_at TEXT NOT NULL,
+          UNIQUE (workspace_id, idempotency_key)
+        ) STRICT;
+        CREATE TABLE run_jobs (
+          run_id TEXT PRIMARY KEY NOT NULL REFERENCES runs(id),
+          token TEXT,
+          lease_until INTEGER,
+          CHECK ((token IS NULL) = (lease_until IS NULL))
+        ) STRICT;
+        CREATE TABLE run_events (
+          id INTEGER PRIMARY KEY,
+          run_id TEXT NOT NULL REFERENCES runs(id),
+          kind TEXT NOT NULL CHECK (kind IN ('queued', 'running', 'log', 'succeeded', 'failed', 'interrupted')),
+          message TEXT NOT NULL,
+          at TEXT NOT NULL
+        ) STRICT;
+        CREATE INDEX run_events_by_run ON run_events (run_id, id);
+        CREATE INDEX run_jobs_by_lease ON run_jobs (lease_until);
+        PRAGMA user_version = 2;
+      `);
+    }
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');

@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import { createApp } from '../apps/control-plane/dist/app.js';
+import { RUNS_PATH, SESSION_PATH, WORKSPACES_PATH } from '../packages/contracts/dist/index.js';
+import { createRunStore, openDatabase } from '../packages/storage/dist/index.js';
+
+function parseEvents(stream) {
+  return stream.split('\n\n').filter((block) => block.startsWith('id: ')).map((block) => JSON.parse(block.split('\ndata: ')[1]));
+}
+
+test('fake run is idempotent and SSE can replay a durable cursor after a restart', { timeout: 10000 }, async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), 'aicc-demo-run-'));
+  const filename = join(directory, 'database.sqlite');
+  const app = createApp(filename);
+  let reopened;
+  context.after(async () => {
+    await app.close();
+    await reopened?.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  async function connect(instance) {
+    const origin = await instance.listen({ host: '127.0.0.1', port: 0 });
+    const session = await fetch(new URL(SESSION_PATH, origin), { method: 'POST', headers: { origin } });
+    assert.equal(session.status, 204);
+    return { origin, cookie: session.headers.get('set-cookie').split(';')[0] };
+  }
+
+  const { origin, cookie } = await connect(app);
+  const posted = await fetch(new URL(WORKSPACES_PATH, origin), {
+    method: 'POST', headers: { origin, cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Test', directory }),
+  });
+  assert.equal(posted.status, 201);
+  const { id: workspaceId } = await posted.json();
+
+  const start = (prompt) => fetch(new URL(RUNS_PATH, origin), {
+    method: 'POST', headers: { origin, cookie, 'content-type': 'application/json', 'idempotency-key': 'test-run-key' },
+    body: JSON.stringify({ workspaceId, prompt }),
+  });
+  const responses = await Promise.all([start('demo'), start('demo')]);
+  assert.deepEqual(responses.map((response) => response.status).sort(), [200, 202]);
+  const [first, repeated] = await Promise.all(responses.map((response) => response.json()));
+  assert.equal(first.id, repeated.id);
+  const conflict = await start('changed prompt');
+  assert.equal(conflict.status, 409);
+  await conflict.text();
+
+  const url = `${RUNS_PATH}/${first.id}/events`;
+  const response = await fetch(new URL(url, origin), { headers: { cookie }, signal: AbortSignal.timeout(6000) });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /text\/event-stream/);
+  const events = parseEvents(await response.text());
+  assert.deepEqual(events.map((event) => event.kind), ['queued', 'running', 'log', 'succeeded']);
+  assert.ok(events.every((event, index) => !index || event.id > events[index - 1].id));
+
+  await app.close();
+  reopened = createApp(filename);
+  const restored = await connect(reopened);
+  const replay = await fetch(new URL(url, restored.origin), {
+    headers: { cookie: restored.cookie, 'last-event-id': String(events[1].id) },
+    signal: AbortSignal.timeout(6000),
+  });
+  assert.deepEqual(parseEvents(await replay.text()), events.slice(2));
+
+  const finished = await fetch(new URL(url, restored.origin), {
+    headers: { cookie: restored.cookie, 'last-event-id': String(events.at(-1).id) },
+  });
+  assert.equal(finished.status, 204);
+  const stale = await fetch(new URL(url, restored.origin), {
+    headers: { cookie: restored.cookie, 'last-event-id': '99999' },
+  });
+  assert.equal(stale.status, 409);
+  await stale.text();
+
+  const list = await fetch(new URL(`${RUNS_PATH}?workspaceId=${workspaceId}`, restored.origin), { headers: { cookie: restored.cookie } });
+  assert.deepEqual((await list.json()).map(({ id, status }) => [id, status]), [[first.id, 'succeeded']]);
+});
+
+test('v1 workspace survives migration and only the active lease holder can finish a job', async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), 'aicc-run-lease-'));
+  const filename = join(directory, 'database.sqlite');
+  let first;
+  let second;
+  context.after(async () => {
+    first?.close();
+    second?.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const previous = new DatabaseSync(filename);
+  previous.exec(`
+    PRAGMA application_id = 1095320387;
+    PRAGMA user_version = 1;
+    CREATE TABLE workspaces (
+      id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, directory TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL
+    ) STRICT;
+    INSERT INTO workspaces VALUES ('saved', 'Previous project', '/test', '2026-01-01T00:00:00.000Z');
+  `);
+  previous.close();
+
+  first = openDatabase(filename);
+  second = openDatabase(filename);
+  const owner = createRunStore(first);
+  const rival = createRunStore(second);
+  assert.equal(first.prepare('PRAGMA user_version').get().user_version, 2);
+  const queued = owner.enqueue({ workspaceId: 'saved', prompt: 'demo' }, 'persisted', 1000);
+  assert.equal(queued.outcome, 'created');
+
+  const claim = owner.claim(1000, 100);
+  assert.equal(claim.runId, queued.run.id);
+  assert.equal(rival.claim(1001, 100), null);
+  assert.equal(rival.complete(claim.runId, 'wrong-token', 'succeeded', 'invalid', 1002), false);
+  assert.equal(owner.renew(claim.runId, claim.token, 1050, 100), true);
+  assert.equal(rival.claim(1101, 100), null);
+  assert.equal(rival.claim(1150, 100), null);
+  assert.equal(owner.append(claim.runId, claim.token, 'late log', 1151), false);
+  assert.equal(owner.complete(claim.runId, claim.token, 'succeeded', 'late result', 1151), false);
+  assert.equal(rival.get(claim.runId).status, 'interrupted');
+  assert.deepEqual(rival.events(claim.runId).map((event) => event.kind), ['queued', 'running', 'interrupted']);
+});
