@@ -1,13 +1,18 @@
 import { CONTROL_PLANE_HEALTH, HEALTH_PATH } from '@aicc/contracts';
+import { createWorkspaceStore, openDatabase } from '@aicc/storage';
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import { fileURLToPath } from 'node:url';
+import { getDatabaseFile } from './config.js';
+import { registerWorkspaceRoutes } from './workspace-routes.js';
 
 const webRoot = fileURLToPath(new URL('../../web/dist/', import.meta.url));
 const localHost = /^(127\.0\.0\.1|localhost)(:\d{1,5})?$/i;
 
-export function createApp() {
-  const app = Fastify();
+export function createApp(databaseFile = getDatabaseFile()) {
+  const app = Fastify({ ajv: { customOptions: { coerceTypes: false, removeAdditional: false } } });
+  const database = openDatabase(databaseFile);
+  app.addHook('onClose', async () => database.close());
 
   app.addHook('onRequest', async (request, reply) => {
     if (!localHost.test(request.headers.host ?? '')) {
@@ -18,6 +23,8 @@ export function createApp() {
   app.get(HEALTH_PATH, async (_request, reply) => {
     return reply.header('Cache-Control', 'no-store').send(CONTROL_PLANE_HEALTH);
   });
+
+  registerWorkspaceRoutes(app, createWorkspaceStore(database));
 
   app.register(fastifyStatic, { root: webRoot });
   return app;

@@ -6,7 +6,7 @@ AICC ma łączyć historię sesji i artefaktów z kontrolą uprawnień, zatwierd
 
 ## Stan projektu
 
-Repozytorium zawiera działający fundament aplikacji. Lokalny serwer udostępnia ekran stanu połączenia i endpoint `GET /api/health`. Osobne polecenie sprawdza start procesu workera i jego kontrakt gotowości.
+Repozytorium zawiera działający fundament aplikacji. Serwer udostępnia ekran stanu połączenia, `GET /api/health` oraz lokalne API rejestracji workspace. Projekty są przechowywane w SQLite. Osobne polecenie sprawdza gotowość workera.
 
 ## Uruchomienie lokalne
 
@@ -19,3 +19,9 @@ pnpm start
 ```
 
 Interfejs działa pod `http://127.0.0.1:4310`. `pnpm test` buduje workspace i sprawdza lokalne HTTP, serwowanie interfejsu oraz gotowość workera.
+
+## Dane lokalne
+
+Serwer zapisuje `aicc.sqlite` w katalogu `aicc` wewnątrz katalogu danych użytkownika. `AICC_DATA_DIR` pozwala wskazać inny bezwzględny katalog na dysku lokalnym. API rejestracji dostępne jest pod `/api/v1/workspaces` po otwarciu sesji na tym samym originie przez `POST /api/v1/session`.
+
+Po pierwszym uruchomieniu można utworzyć migawkę poleceniem `pnpm database backup kopia.sqlite`. Aby odtworzyć migawkę, wskaż świeży katalog przez `AICC_DATA_DIR` i wykonaj `pnpm database restore kopia.sqlite`. Kopia i odtwarzanie wymagają nowego pliku docelowego.

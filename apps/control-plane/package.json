@@ -4,10 +4,12 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "start": "node dist/server.js"
+    "start": "node dist/server.js",
+    "database": "node dist/database-cli.js"
   },
   "dependencies": {
     "@aicc/contracts": "workspace:*",
+    "@aicc/storage": "workspace:*",
     "@fastify/static": "11.0.0",
     "fastify": "5.12.8"
   }

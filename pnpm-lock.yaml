@@ -20,6 +20,9 @@ importers:
       '@aicc/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@aicc/storage':
+        specifier: workspace:*
+        version: link:../../packages/storage
       '@fastify/static':
         specifier: 11.0.0
         version: 11.0.0
@@ -56,6 +59,12 @@ importers:
         version: link:../../packages/contracts
 
   packages/contracts: {}
+
+  packages/storage:
+    dependencies:
+      '@aicc/contracts':
+        specifier: workspace:*
+        version: link:../contracts
 
 packages:
 
