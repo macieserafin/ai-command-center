@@ -1,0 +1,16 @@
+{
+  "name": "@aicc/web",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "tsc --noEmit -p tsconfig.json && vite build" },
+  "dependencies": {
+    "@aicc/contracts": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "vite": "8.4.1"
+  }
+}

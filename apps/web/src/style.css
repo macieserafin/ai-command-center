@@ -1,0 +1,38 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  color: CanvasText;
+  background: Canvas;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: clamp(2rem, 8vw, 6rem) 1.5rem;
+}
+
+h1 {
+  margin: 0 0 2rem;
+  font-size: clamp(2rem, 7vw, 3.5rem);
+  letter-spacing: -0.035em;
+}
+
+section {
+  padding: 1.25rem;
+  border: 1px solid GrayText;
+  border-radius: 0.75rem;
+}
+
+h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+p {
+  margin: 0;
+  line-height: 1.5;
+}

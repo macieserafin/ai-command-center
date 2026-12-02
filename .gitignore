@@ -1,1 +1,8 @@
 /private-docs/
+CLAUDE.md
+claude.md
+CLAUDE.local.md
+.claude/
+node_modules/
+dist/
+*.tsbuildinfo

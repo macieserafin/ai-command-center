@@ -1,0 +1,10 @@
+{
+  "name": "@aicc/worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/readiness.js"
+  },
+  "dependencies": { "@aicc/contracts": "workspace:*" }
+}

@@ -6,4 +6,16 @@ AICC ma łączyć historię sesji i artefaktów z kontrolą uprawnień, zatwierd
 
 ## Stan projektu
 
-Projekt jest w fazie Discovery, przed implementacją. Publiczne repozytorium zawiera obecnie opis projektu.
+Repozytorium zawiera działający fundament aplikacji. Lokalny serwer udostępnia ekran stanu połączenia i endpoint `GET /api/health`. Osobne polecenie sprawdza start procesu workera i jego kontrakt gotowości.
+
+## Uruchomienie lokalne
+
+Wymagane są Node.js 24 LTS (od 24.16) i pnpm 11.25.0.
+
+```sh
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm build
+pnpm start
+```
+
+Interfejs działa pod `http://127.0.0.1:4310`. `pnpm test` buduje workspace i sprawdza lokalne HTTP, serwowanie interfejsu oraz gotowość workera.

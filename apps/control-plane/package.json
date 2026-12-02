@@ -1,0 +1,14 @@
+{
+  "name": "@aicc/control-plane",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "@aicc/contracts": "workspace:*",
+    "@fastify/static": "11.0.0",
+    "fastify": "5.12.8"
+  }
+}
