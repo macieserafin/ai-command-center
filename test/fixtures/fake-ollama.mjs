@@ -48,7 +48,7 @@ export function startFakeOllama(port = 0) {
       const stream = chunk('Echo: ') + chunk(prompt) + chunk('.') + line(done);
       for (let index = 0; index < stream.length; index += 7) {
         response.write(stream.slice(index, index + 7));
-        await sleep(1);
+        await new Promise((resolve) => setImmediate(resolve));
       }
       response.end();
       return;

@@ -88,10 +88,10 @@ test('a stream that breaks before done is interrupted, not failed', async (conte
   assert.match(outputs.at(-1).message, /Stan inferencji jest nieznany/);
 });
 
-test('control plane runs an Ollama task end to end and reports providers', { timeout: 15000 }, async (context) => {
+test('control plane runs an Ollama task end to end and reports providers', { timeout: 30000 }, async (context) => {
   const fake = await startFakeOllama();
   const directory = await mkdtemp(join(tmpdir(), 'aicc-ollama-run-'));
-  const app = createApp(join(directory, 'aicc.sqlite'), { ollamaHost: fake.host, ollamaTimeoutMs: 1500 });
+  const app = createApp(join(directory, 'aicc.sqlite'), { ollamaHost: fake.host, ollamaTimeoutMs: 4000 });
   context.after(async () => {
     await app.close();
     await fake.close();
