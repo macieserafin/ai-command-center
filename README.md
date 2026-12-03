@@ -2,7 +2,7 @@
 
 ## Stan projektu
 
-**Foundation · przed MVP.** Projekt jest na etapie budowy podstaw technicznych. Obecny interfejs pokazuje tylko stan połączenia z lokalnym serwerem. W repozytorium są też SQLite, lokalne API i kolejka z symulowanym wykonaniem zadań.
+**Foundation · przed MVP.** Projekt jest na etapie budowy podstaw technicznych. Interfejs w trybie demonstracyjnym pozwala dodać projekt, uruchomić zadanie na providerze testowym i śledzić jego zdarzenia. Prawdziwi providerzy nie są jeszcze podłączeni. Pod spodem działają SQLite, lokalne API i trwała kolejka zadań.
 
 ## O projekcie
 

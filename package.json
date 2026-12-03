@@ -11,9 +11,11 @@
     "build": "pnpm -r run build",
     "start": "pnpm --filter @aicc/control-plane start",
     "database": "node apps/control-plane/dist/database-cli.js",
-    "test": "pnpm build && node --test test/*.test.mjs"
+    "test": "pnpm build && node --test test/*.test.mjs",
+    "test:e2e": "pnpm build && playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@types/node": "24.19.4",
     "typescript": "6.0.3"
   }

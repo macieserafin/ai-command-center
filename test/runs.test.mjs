@@ -77,6 +77,16 @@ test('fake run is idempotent and SSE can replay a durable cursor after a restart
   assert.equal(stale.status, 409);
   await stale.text();
 
+  const detail = await fetch(new URL(`${RUNS_PATH}/${first.id}`, restored.origin), { headers: { cookie: restored.cookie } });
+  assert.equal(detail.status, 200);
+  assert.deepEqual(await detail.json(), { ...first, status: 'succeeded' });
+  const missing = await fetch(new URL(`${RUNS_PATH}/not-a-run-id`, restored.origin), { headers: { cookie: restored.cookie } });
+  assert.equal(missing.status, 404);
+  await missing.text();
+  const anonymous = await fetch(new URL(`${RUNS_PATH}/${first.id}`, restored.origin));
+  assert.equal(anonymous.status, 401);
+  await anonymous.text();
+
   const list = await fetch(new URL(`${RUNS_PATH}?workspaceId=${workspaceId}`, restored.origin), { headers: { cookie: restored.cookie } });
   assert.deepEqual((await list.json()).map(({ id, status }) => [id, status]), [[first.id, 'succeeded']]);
 });

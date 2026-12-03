@@ -48,6 +48,14 @@ export function registerRunRoutes(
     return reply.header('Cache-Control', 'no-store').code(result.outcome === 'created' ? 202 : 200).send(result.run);
   });
 
+  app.get<{ Params: { runId: string } }>(`${RUNS_PATH}/:runId`, async (request, reply) => {
+    const blocked = session.accept(request, reply);
+    if (blocked) return blocked;
+    const run = idPattern.test(request.params.runId) ? store.get(request.params.runId) : null;
+    if (!run) return reply.code(404).send({ error: 'Run not found' });
+    return reply.header('Cache-Control', 'no-store').send(run);
+  });
+
   app.get<{ Params: { runId: string } }>(`${RUNS_PATH}/:runId/events`, async (request, reply) => {
     const blocked = session.accept(request, reply);
     if (blocked) return blocked;

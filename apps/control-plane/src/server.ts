@@ -1,8 +1,9 @@
 import { createApp } from './app.js';
+import { getPort } from './config.js';
 
 const app = createApp();
 const host = '127.0.0.1';
-const port = 4310;
+const port = getPort();
 
 try {
   const address = await app.listen({ host, port });
