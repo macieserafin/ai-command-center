@@ -12,7 +12,8 @@
     "start": "pnpm --filter @aicc/control-plane start",
     "database": "node apps/control-plane/dist/database-cli.js",
     "test": "pnpm build && node --test test/*.test.mjs",
-    "test:e2e": "pnpm build && playwright test"
+    "test:e2e": "pnpm build && playwright test",
+    "licenses:check": "node scripts/licenses.mjs check"
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",
