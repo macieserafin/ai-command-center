@@ -325,6 +325,8 @@ export async function runCodexTurn(input: TurnInput, emit: (output: WorkerOutput
     let interrupting: Promise<unknown> | undefined;
     let settle!: (turn: Record<string, JsonValue>) => void;
     const completed = new Promise<Record<string, JsonValue>>((resolve) => { settle = resolve; });
+    // Codex may send turn/completed in the same chunk as the turn/start response, before turnId is set.
+    const finished = new Map<string, Record<string, JsonValue>>();
     const interrupt = () => {
       if (turnId && !interrupting) {
         interrupting = server.rpc.request('turn/interrupt', { threadId, turnId }, { timeoutMs: 3000 }).catch(() => undefined);
@@ -374,6 +376,7 @@ export async function runCodexTurn(input: TurnInput, emit: (output: WorkerOutput
         }
         case 'turn/completed': {
           const turn = record(params.turn);
+          finished.set(String(turn.id), turn);
           if (turn.id === turnId) settle(turn);
           break;
         }
@@ -386,6 +389,9 @@ export async function runCodexTurn(input: TurnInput, emit: (output: WorkerOutput
         input: [{ type: 'text', text: input.prompt, text_elements: [] }],
       }));
       turnId = String(record(started.turn).id);
+      const early = finished.get(turnId);
+      if (early) settle(early);
+      if (blocked) interrupt();
     } catch (error) {
       emit({ kind: 'failed', message: `Codex odrzucił turę: ${describe(error)}` });
       return;

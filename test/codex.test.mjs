@@ -47,7 +47,7 @@ const alive = (pid) => {
   }
 };
 
-test('Codex is found through AICC_CODEX_PATH or PATH, and a bad override fails fast', { skip: process.platform === 'win32' }, async (context) => {
+test('Codex is found through AICC_CODEX_PATH or PATH, and a bad override fails fast', { skip: process.platform === 'win32', timeout: 15000 }, async (context) => {
   const { root } = await setup(context);
   assert.equal(resolveCodexExecutable({ AICC_CODEX_PATH: fakeCodex }), fakeCodex);
   assert.throws(() => resolveCodexExecutable({ AICC_CODEX_PATH: 'codex' }), /absolute path/);
@@ -59,7 +59,7 @@ test('Codex is found through AICC_CODEX_PATH or PATH, and a bad override fails f
   assert.equal(resolveCodexExecutable({ PATH: bin }), join(bin, 'codex'));
 });
 
-test('provider check reports login mode, models and the P1 profile with tools locked down', async (context) => {
+test('provider check reports login mode, models and the P1 profile with tools locked down', { timeout: 15000 }, async (context) => {
   const { observed } = await setup(context, { mcp: 'leaky' });
   process.env.AICC_TEST_SECRET = 'must-not-leak';
   context.after(() => delete process.env.AICC_TEST_SECRET);
@@ -81,7 +81,7 @@ test('provider check reports login mode, models and the P1 profile with tools lo
   assert.ok(launches[1].argv.includes('mcp_servers.leaky.enabled=false'));
 });
 
-test('provider check explains a missing install and a signed-out account', async (context) => {
+test('provider check explains a missing install and a signed-out account', { timeout: 15000 }, async (context) => {
   await setup(context, { account: 'none' });
   const missing = await checkCodex(null);
   assert.equal(missing.state, 'unavailable');
@@ -91,7 +91,7 @@ test('provider check explains a missing install and a signed-out account', async
   assert.match(signedOut.detail, /nie jest zalogowany/);
 });
 
-test('a turn runs read-only in the workspace and reports output, commands and usage', async (context) => {
+test('a turn runs read-only in the workspace and reports output, commands and usage', { timeout: 15000 }, async (context) => {
   const { workspace, observed } = await setup(context);
   const outputs = await turn(workspace, 'opisz projekt');
   assert.equal(answer(outputs), 'Plik README zawiera opis projektu.\n\nGotowe.');
@@ -107,7 +107,7 @@ test('a turn runs read-only in the workspace and reports output, commands and us
   assert.equal(threadStart.approvalPolicy, 'never');
 });
 
-test('approval requests are declined in profile P1', async (context) => {
+test('approval requests are declined in profile P1', { timeout: 15000 }, async (context) => {
   const { workspace, observed } = await setup(context);
   const outputs = await turn(workspace, 'approval');
   assert.ok(outputs.some((output) => /Odrzucono prośbę Codex item\/commandExecution\/requestApproval/.test(output.message ?? '')));
@@ -115,7 +115,7 @@ test('approval requests are declined in profile P1', async (context) => {
   assert.equal(outputs.at(-1).kind, 'result');
 });
 
-test('a tool outside the profile is interrupted', async (context) => {
+test('a tool outside the profile is interrupted', { timeout: 15000 }, async (context) => {
   const { workspace, observed } = await setup(context);
   const outputs = await turn(workspace, 'mcp');
   assert.equal(outputs.at(-1).kind, 'interrupted');
@@ -143,7 +143,7 @@ test('cancel interrupts the turn and ends every process it started', { timeout: 
   }
 });
 
-test('a lost process, a failed turn and a writable sandbox are reported honestly', async (context) => {
+test('a lost process, a failed turn and a writable sandbox are reported honestly', { timeout: 15000 }, async (context) => {
   const { workspace } = await setup(context);
   const crashed = await turn(workspace, 'crash');
   assert.equal(crashed.at(-1).kind, 'interrupted');
@@ -163,7 +163,14 @@ test('a lost process, a failed turn and a writable sandbox are reported honestly
 test('control plane runs a Codex task in the project directory', { timeout: 30000 }, async (context) => {
   const { root, workspace } = await setup(context);
   const app = createApp(join(root, 'aicc.sqlite'), { codexExecutable: fakeCodex, ollamaHost: 'http://127.0.0.1:9' });
-  context.after(() => app.close());
+  try {
+    await controlPlaneRun(app, workspace);
+  } finally {
+    await app.close(); // before setup's cleanup removes the database (Windows keeps it locked while open)
+  }
+});
+
+async function controlPlaneRun(app, workspace) {
   const origin = await app.listen({ host: '127.0.0.1', port: 0 });
   const session = await fetch(new URL(SESSION_PATH, origin), { method: 'POST', headers: { origin } });
   const cookie = session.headers.get('set-cookie').split(';')[0];
@@ -194,4 +201,4 @@ test('control plane runs a Codex task in the project directory', { timeout: 3000
   const stream = await (await fetch(new URL(`${RUNS_PATH}/${run.id}/events`, origin), { headers: { cookie } })).text();
   const events = stream.split('\n\n').filter((block) => block.startsWith('id: ')).map((block) => JSON.parse(block.split('\ndata: ')[1]));
   assert.match(events.filter((event) => event.kind === 'output').map((event) => event.message).join(''), /Plik README zawiera opis projektu/);
-});
+}

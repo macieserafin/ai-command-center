@@ -28,7 +28,13 @@ try {
 const note = (value) => home && appendFileSync(join(home, 'state.jsonl'), `${JSON.stringify(value)}\n`);
 note({ argv: args, cwd: process.cwd(), env: Object.keys(process.env).sort() });
 
-const send = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
+// Everything sent in one tick goes out in one write, like a busy server: a response and the
+// notifications after it can arrive in the same chunk.
+let outgoing = '';
+const send = (value) => {
+  if (!outgoing) queueMicrotask(() => { process.stdout.write(outgoing); outgoing = ''; });
+  outgoing += `${JSON.stringify(value)}\n`;
+};
 const notify = (method, params) => send({ method, params });
 const waiting = new Map();
 let serverRequests = 0;
