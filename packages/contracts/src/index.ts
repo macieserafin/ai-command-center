@@ -3,6 +3,14 @@ export const SESSION_PATH = '/api/v1/session';
 export const WORKSPACES_PATH = '/api/v1/workspaces';
 export const RUNS_PATH = '/api/v1/runs';
 
+export function runPath(runId: string): string {
+  return `${RUNS_PATH}/${encodeURIComponent(runId)}`;
+}
+
+export function runEventsPath(runId: string): string {
+  return `${runPath(runId)}/events`;
+}
+
 export const CONTROL_PLANE_HEALTH = { service: 'control-plane', status: 'ok' } as const;
 export const WORKER_READY = { service: 'worker', status: 'ready' } as const;
 

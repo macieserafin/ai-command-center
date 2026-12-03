@@ -1,0 +1,95 @@
+import { expect, test } from '@playwright/test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+test.describe.configure({ mode: 'serial' });
+
+let projectDirectory;
+
+test.beforeAll(async () => {
+  projectDirectory = await mkdtemp(join(tmpdir(), 'aicc-e2e-project-'));
+});
+
+test.afterAll(async () => {
+  await rm(projectDirectory, { recursive: true, force: true });
+});
+
+test('overview marks demo mode and shows the empty state', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('note')).toContainText('Tryb demonstracyjny');
+  await expect(page.getByRole('heading', { level: 1, name: 'Przegląd' })).toBeVisible();
+  await expect(page.getByText('Połączono z lokalnym serwerem')).toBeVisible();
+  await expect(page.getByText('Nie ma jeszcze projektów.')).toBeVisible();
+});
+
+test('keyboard user registers a project, starts a run and reads its log after refresh', async ({ page }) => {
+  await page.goto('/');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'Przejdź do treści' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'Projekty' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 1, name: 'Projekty' })).toBeFocused();
+
+  const name = page.getByLabel('Nazwa');
+  const directory = page.getByLabel('Katalog roboczy (ścieżka bezwzględna)');
+  await name.focus();
+  await page.keyboard.type('Projekt E2E');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type(join(projectDirectory, 'missing'));
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('istniejącego katalogu');
+  await expect(directory).toHaveAttribute('aria-invalid', 'true');
+
+  await directory.fill(projectDirectory);
+  await directory.press('Enter');
+  await expect(page.getByRole('heading', { level: 2, name: 'Projekt E2E' })).toBeVisible();
+  await expect(page.getByText('Ten projekt nie ma jeszcze uruchomień.')).toBeVisible();
+
+  await page.getByLabel('Zadanie dla providera testowego').focus();
+  await page.keyboard.type('Pokaż demo');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Uruchom' })).toBeFocused();
+  await page.keyboard.press('Enter');
+
+  await expect(page).toHaveURL(/#\/runy\//);
+  const events = page.getByRole('list', { name: 'Oś zdarzeń' }).getByRole('listitem');
+  await expect(events).toHaveCount(4);
+  await expect(page.getByText('Run zakończony. Historia jest kompletna.')).toBeVisible();
+  await expect(events.last()).toContainText('Zakończony');
+
+  await page.reload();
+  await expect(events).toHaveCount(4);
+  await expect(events.nth(2)).toContainText('Provider testowy odebrał polecenie.');
+
+  await page.goto('/');
+  const row = page.getByRole('row', { name: /Projekt E2E/ });
+  await expect(row).toContainText('Zakończony');
+});
+
+test('overview shows errors with a retry and unknown run states', async ({ page }) => {
+  let failing = true;
+  await page.route('**/api/v1/workspaces', (route) => (failing ? route.abort() : route.fallback()));
+  await page.goto('/');
+  await expect(page.getByRole('alert')).toContainText('Lokalny serwer jest niedostępny.');
+
+  failing = false;
+  await page.route('**/api/v1/runs?*', async (route) => {
+    const response = await route.fetch();
+    const runs = await response.json();
+    await route.fulfill({ response, json: runs.map((run) => ({ ...run, status: 'mystery' })) });
+  });
+  await page.getByRole('button', { name: 'Spróbuj ponownie' }).click();
+  await expect(page.getByRole('row', { name: /Projekt E2E/ })).toContainText('Nieznany');
+});
+
+test('narrow screen keeps navigation and content within the viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto('/#/projekty');
+  await expect(page.getByRole('navigation', { name: 'Główna nawigacja' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Projekt E2E' })).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+});

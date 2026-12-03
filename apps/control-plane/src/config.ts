@@ -23,3 +23,11 @@ export function getDatabaseFile(): string {
   }
   return join(base, 'aicc', 'aicc.sqlite');
 }
+
+export function getPort(): number {
+  const configured = process.env.AICC_PORT;
+  if (configured === undefined) return 4310;
+  const port = Number(configured);
+  if (!/^\d{1,5}$/.test(configured) || port < 1 || port > 65535) throw new Error('AICC_PORT must be a port number');
+  return port;
+}
