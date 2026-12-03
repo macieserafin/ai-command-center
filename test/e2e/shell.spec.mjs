@@ -15,9 +15,12 @@ test.afterAll(async () => {
   await rm(projectDirectory, { recursive: true, force: true });
 });
 
-test('overview marks demo mode and shows the empty state', async ({ page }) => {
+test('overview lists providers and shows the empty state', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('note')).toContainText('Tryb demonstracyjny');
+  const providers = page.getByRole('region', { name: 'Providerzy' });
+  await expect(providers.getByRole('listitem', { name: 'Provider testowy' })).toContainText('Demo');
+  await expect(providers.getByRole('listitem', { name: 'Ollama' })).toContainText('Dostępny');
+  await expect(providers.getByRole('listitem', { name: 'Ollama' })).toContainText('demo-model:latest');
   await expect(page.getByRole('heading', { level: 1, name: 'Przegląd' })).toBeVisible();
   await expect(page.getByText('Połączono z lokalnym serwerem')).toBeVisible();
   await expect(page.getByText('Nie ma jeszcze projektów.')).toBeVisible();
@@ -48,7 +51,8 @@ test('keyboard user registers a project, starts a run and reads its log after re
   await expect(page.getByRole('heading', { level: 2, name: 'Projekt E2E' })).toBeVisible();
   await expect(page.getByText('Ten projekt nie ma jeszcze uruchomień.')).toBeVisible();
 
-  await page.getByLabel('Zadanie dla providera testowego').focus();
+  await expect(page.getByRole('note')).toContainText('Tryb demonstracyjny');
+  await page.getByLabel('Zadanie').focus();
   await page.keyboard.type('Pokaż demo');
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Uruchom' })).toBeFocused();
@@ -67,6 +71,25 @@ test('keyboard user registers a project, starts a run and reads its log after re
   await page.goto('/');
   const row = page.getByRole('row', { name: /Projekt E2E/ });
   await expect(row).toContainText('Zakończony');
+});
+
+test('a run on Ollama streams the model answer and reports measured usage', async ({ page }) => {
+  await page.goto('/#/projekty');
+  await page.getByRole('link', { name: 'Projekt E2E' }).click();
+  await page.getByLabel('Provider').selectOption('ollama');
+  await expect(page.getByLabel('Model')).toHaveValue('demo-model:latest');
+  await expect(page.getByRole('note')).toHaveCount(0);
+  await page.getByLabel('Zadanie').fill('cześć');
+  await page.getByRole('button', { name: 'Uruchom' }).click();
+
+  await expect(page).toHaveURL(/#\/runy\//);
+  await expect(page.getByRole('region', { name: 'Odpowiedź modelu' })).toContainText('Echo: cześć.');
+  await expect(page.getByText('Run zakończony. Historia jest kompletna.')).toBeVisible();
+  await expect(page.getByText('Ollama · demo-model:latest').first()).toBeVisible();
+  await expect(page.getByRole('definition').filter({ hasText: /^12$/ })).toBeVisible();
+  await expect(page.getByText('42 ms')).toBeVisible();
+  const events = page.getByRole('list', { name: 'Oś zdarzeń' });
+  await expect(events).not.toContainText('Echo');
 });
 
 test('overview shows errors with a retry and unknown run states', async ({ page }) => {

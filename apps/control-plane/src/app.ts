@@ -3,8 +3,10 @@ import { createRunStore, createWorkspaceStore, openDatabase } from '@aicc/storag
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import { fileURLToPath } from 'node:url';
-import { getDatabaseFile } from './config.js';
-import { startFakeRunner } from './fake-runner.js';
+import { getDatabaseFile, getOllamaTimeoutMs } from './config.js';
+import { ollamaHost as resolveOllamaHost } from '@aicc/providers';
+import { registerProviderRoutes } from './provider-routes.js';
+import { startRunner } from './runner.js';
 import { createLocalSession } from './local-session.js';
 import { registerRunRoutes } from './run-routes.js';
 import { registerWorkspaceRoutes } from './workspace-routes.js';
@@ -12,7 +14,13 @@ import { registerWorkspaceRoutes } from './workspace-routes.js';
 const webRoot = fileURLToPath(new URL('../../web/dist/', import.meta.url));
 const localHost = /^(127\.0\.0\.1|localhost)(:\d{1,5})?$/i;
 
-export function createApp(databaseFile = getDatabaseFile()) {
+export interface AppOptions {
+  ollamaHost?: string;
+  ollamaTimeoutMs?: number;
+}
+
+export function createApp(databaseFile = getDatabaseFile(), options: AppOptions = {}) {
+  const ollamaHost = resolveOllamaHost(options.ollamaHost);
   const app = Fastify({ ajv: { customOptions: { coerceTypes: false, removeAdditional: false } } });
   const database = openDatabase(databaseFile);
   app.addHook('onClose', async () => database.close());
@@ -31,7 +39,11 @@ export function createApp(databaseFile = getDatabaseFile()) {
   const runs = createRunStore(database);
   registerWorkspaceRoutes(app, createWorkspaceStore(database), session);
   registerRunRoutes(app, runs, session);
-  startFakeRunner(app, runs);
+  registerProviderRoutes(app, session, ollamaHost);
+  startRunner(app, runs, {
+    ollamaHost,
+    maximumRunMs: { demo: 15_000, ollama: options.ollamaTimeoutMs ?? getOllamaTimeoutMs() },
+  });
 
   app.register(fastifyStatic, { root: webRoot });
   return app;

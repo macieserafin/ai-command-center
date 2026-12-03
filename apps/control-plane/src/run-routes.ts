@@ -1,4 +1,4 @@
-import { isFinishedRun, RUNS_PATH } from '@aicc/contracts';
+import { isFinishedRun, MODEL_PATTERN, PROVIDER_IDS, RUNS_PATH } from '@aicc/contracts';
 import type { StartRun } from '@aicc/contracts';
 import type { createRunStore } from '@aicc/storage';
 import type { FastifyInstance } from 'fastify';
@@ -31,6 +31,8 @@ export function registerRunRoutes(
         properties: {
           workspaceId: { type: 'string', pattern: idPattern.source },
           prompt: { type: 'string', minLength: 1, maxLength: 2000 },
+          provider: { type: 'string', enum: [...PROVIDER_IDS] },
+          model: { type: 'string', pattern: MODEL_PATTERN },
         },
       },
     },
@@ -42,7 +44,10 @@ export function registerRunRoutes(
     if (typeof key !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(key) || !prompt) {
       return reply.code(400).send({ error: 'A task and an idempotency key are required' });
     }
-    const result = store.enqueue({ workspaceId: request.body.workspaceId, prompt }, key, Date.now());
+    const provider = request.body.provider ?? 'demo';
+    const model = provider === 'demo' ? undefined : request.body.model;
+    if (provider !== 'demo' && !model) return reply.code(400).send({ error: 'A model is required for this provider' });
+    const result = store.enqueue({ workspaceId: request.body.workspaceId, prompt, provider, model }, key, Date.now());
     if (result.outcome === 'conflict') return reply.code(409).send({ error: 'Idempotency key already used' });
     if (result.outcome === 'missing-workspace') return reply.code(404).send({ error: 'Workspace not found' });
     return reply.header('Cache-Control', 'no-store').code(result.outcome === 'created' ? 202 : 200).send(result.run);

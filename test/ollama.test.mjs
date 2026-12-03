@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { createApp } from '../apps/control-plane/dist/app.js';
+import { PROVIDERS_PATH, RUNS_PATH, SESSION_PATH, WORKSPACES_PATH } from '../packages/contracts/dist/index.js';
+import { checkOllama, ollamaHost, runOllamaChat } from '../packages/providers/dist/index.js';
+import { startFakeOllama } from './fixtures/fake-ollama.mjs';
+
+async function chat(host, model, signal = new AbortController().signal) {
+  const outputs = [];
+  await runOllamaChat({ host, model, prompt: 'hej' }, (output) => outputs.push(output), signal);
+  return outputs;
+}
+
+test('only a loopback Ollama origin is accepted', () => {
+  assert.equal(ollamaHost(undefined), 'http://127.0.0.1:11434');
+  assert.equal(ollamaHost('http://localhost:11500'), 'http://localhost:11500');
+  for (const value of ['http://ollama.example.com:11434', 'https://127.0.0.1:11434', 'http://192.168.1.5:11434', 'http://user:pw@127.0.0.1:11434', 'http://127.0.0.1:11434/proxy']) {
+    assert.throws(() => ollamaHost(value), /loopback/, value);
+  }
+});
+
+test('provider check lists models and explains an unreachable server', async (context) => {
+  const fake = await startFakeOllama();
+  context.after(fake.close);
+  const status = await checkOllama(fake.host);
+  assert.equal(status.state, 'available');
+  assert.equal(status.version, '0.0.0-fixture');
+  assert.deepEqual(status.models.map((model) => model.name), ['demo-model:latest', 'no-usage:latest', 'slow:latest', 'broken:latest']);
+
+  const offline = await checkOllama('http://127.0.0.1:9', 1000);
+  assert.equal(offline.state, 'unavailable');
+  assert.match(offline.detail, /Brak połączenia z Ollama/);
+});
+
+test('a fragmented stream becomes model output with measured usage', async (context) => {
+  const fake = await startFakeOllama();
+  context.after(fake.close);
+  const outputs = await chat(fake.host, 'demo-model:latest');
+  const text = outputs.filter((output) => output.kind === 'output').map((output) => output.message).join('');
+  assert.equal(text, 'Echo: hej.');
+  assert.deepEqual(outputs.find((output) => output.kind === 'usage').usage, { source: 'ollama', inputTokens: 12, outputTokens: 3, inferenceMs: 42 });
+  assert.equal(outputs.at(-1).kind, 'result');
+});
+
+test('missing usage stays unknown instead of zero', async (context) => {
+  const fake = await startFakeOllama();
+  context.after(fake.close);
+  const outputs = await chat(fake.host, 'no-usage:latest');
+  assert.equal(outputs.some((output) => output.kind === 'usage'), false);
+  assert.equal(outputs.at(-1).kind, 'result');
+});
+
+test('a missing model or server fails without starting inference', async (context) => {
+  const fake = await startFakeOllama();
+  context.after(fake.close);
+  const missing = await chat(fake.host, 'absent:latest');
+  assert.deepEqual(missing.map((output) => output.kind), ['failed']);
+  assert.match(missing[0].message, /nie jest zainstalowany/);
+  assert.equal(fake.state.chats, 0);
+
+  const offline = await chat('http://127.0.0.1:9', 'demo-model:latest');
+  assert.deepEqual(offline.map((output) => output.kind), ['failed']);
+  assert.match(offline[0].message, /Żądanie nie zostało wysłane/);
+});
+
+test('aborting closes the transport and leaves the inference state unknown', async (context) => {
+  const fake = await startFakeOllama();
+  context.after(fake.close);
+  const controller = new AbortController();
+  const running = chat(fake.host, 'slow:latest', controller.signal);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  controller.abort();
+  const outputs = await running;
+  assert.equal(outputs.at(-1).kind, 'interrupted');
+  assert.match(outputs.at(-1).message, /transport.*Stan inferencji po stronie serwera jest nieznany/);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(fake.state.closedStreams, 1, 'the HTTP stream was closed on the server side');
+});
+
+test('a stream that breaks before done is interrupted, not failed', async (context) => {
+  const fake = await startFakeOllama();
+  context.after(fake.close);
+  const outputs = await chat(fake.host, 'broken:latest');
+  assert.equal(outputs.at(-1).kind, 'interrupted');
+  assert.match(outputs.at(-1).message, /Stan inferencji jest nieznany/);
+});
+
+test('control plane runs an Ollama task end to end and reports providers', { timeout: 30000 }, async (context) => {
+  const fake = await startFakeOllama();
+  const directory = await mkdtemp(join(tmpdir(), 'aicc-ollama-run-'));
+  const app = createApp(join(directory, 'aicc.sqlite'), { ollamaHost: fake.host, ollamaTimeoutMs: 4000 });
+  context.after(async () => {
+    await app.close();
+    await fake.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+  const session = await fetch(new URL(SESSION_PATH, origin), { method: 'POST', headers: { origin } });
+  const cookie = session.headers.get('set-cookie').split(';')[0];
+  const headers = { origin, cookie, 'content-type': 'application/json' };
+
+  const providers = await (await fetch(new URL(PROVIDERS_PATH, origin), { headers: { cookie } })).json();
+  assert.deepEqual(providers.map((provider) => [provider.id, provider.state, provider.demo]), [['demo', 'available', true], ['ollama', 'available', false]]);
+
+  const workspace = await (await fetch(new URL(WORKSPACES_PATH, origin), {
+    method: 'POST', headers, body: JSON.stringify({ name: 'Ollama', directory }),
+  })).json();
+  const start = (body, key) => fetch(new URL(RUNS_PATH, origin), {
+    method: 'POST', headers: { ...headers, 'idempotency-key': key }, body: JSON.stringify({ workspaceId: workspace.id, ...body }),
+  });
+
+  const noModel = await start({ prompt: 'x', provider: 'ollama' }, 'no-model');
+  assert.equal(noModel.status, 400);
+  await noModel.text();
+  const badModel = await start({ prompt: 'x', provider: 'ollama', model: '../etc' }, 'bad-model');
+  assert.equal(badModel.status, 400);
+  await badModel.text();
+
+  const run = await (await start({ prompt: 'test', provider: 'ollama', model: 'demo-model:latest' }, 'ollama-ok')).json();
+  assert.equal(run.provider, 'ollama');
+  assert.equal(run.model, 'demo-model:latest');
+  const changed = await start({ prompt: 'test', provider: 'ollama', model: 'no-usage:latest' }, 'ollama-ok');
+  assert.equal(changed.status, 409, 'the idempotency key covers the model');
+  await changed.text();
+
+  const slow = await (await start({ prompt: 'test', provider: 'ollama', model: 'slow:latest' }, 'ollama-slow')).json();
+
+  async function settled(id) {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const current = await (await fetch(new URL(`${RUNS_PATH}/${id}`, origin), { headers: { cookie } })).json();
+      if (!['queued', 'running'].includes(current.status)) return current;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error('run did not settle');
+  }
+
+  const finished = await settled(run.id);
+  assert.equal(finished.status, 'succeeded');
+  assert.deepEqual(finished.usage, { source: 'ollama', inputTokens: 12, outputTokens: 3, inferenceMs: 42 });
+  const stream = await (await fetch(new URL(`${RUNS_PATH}/${run.id}/events`, origin), { headers: { cookie } })).text();
+  const events = stream.split('\n\n').filter((block) => block.startsWith('id: ')).map((block) => JSON.parse(block.split('\ndata: ')[1]));
+  assert.equal(events.filter((event) => event.kind === 'output').map((event) => event.message).join(''), 'Echo: test.');
+
+  const timedOut = await settled(slow.id);
+  assert.equal(timedOut.status, 'interrupted');
+  assert.equal(timedOut.usage, null);
+});
