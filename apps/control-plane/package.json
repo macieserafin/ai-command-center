@@ -11,6 +11,7 @@
     "@aicc/contracts": "workspace:*",
     "@aicc/storage": "workspace:*",
     "@fastify/static": "11.0.0",
-    "fastify": "5.12.8"
+    "fastify": "5.12.8",
+    "@aicc/providers": "workspace:*"
   }
 }

@@ -87,7 +87,7 @@ test('migrates an empty SQLite database, then backs up and restores without over
 
   const active = openDatabase(source);
   context.after(() => { if (active.isOpen) active.close(); });
-  assert.equal(active.prepare('PRAGMA user_version').get().user_version, 2);
+  assert.equal(active.prepare('PRAGMA user_version').get().user_version, 3);
   const entry = createWorkspaceStore(active).add('Original', directory);
   await copyDatabase(source, snapshot);
   createWorkspaceStore(active).add('Created later', join(directory, 'another'));

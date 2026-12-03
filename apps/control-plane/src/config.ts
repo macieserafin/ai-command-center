@@ -31,3 +31,11 @@ export function getPort(): number {
   if (!/^\d{1,5}$/.test(configured) || port < 1 || port > 65535) throw new Error('AICC_PORT must be a port number');
   return port;
 }
+
+export function getOllamaTimeoutMs(): number {
+  const configured = process.env.AICC_OLLAMA_TIMEOUT_MS;
+  if (configured === undefined) return 10 * 60_000;
+  const value = Number(configured);
+  if (!/^\d{1,9}$/.test(configured) || value < 1000) throw new Error('AICC_OLLAMA_TIMEOUT_MS must be at least 1000');
+  return value;
+}

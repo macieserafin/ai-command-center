@@ -69,9 +69,6 @@ function App() {
         </nav>
       </header>
       <main id="content">
-        <p className="demo-banner" role="note">
-          <strong>Tryb demonstracyjny.</strong> Zadania wykonuje provider testowy. Nie są używane modele, narzędzia ani połączenia z usługami providerów.
-        </p>
         <h1 ref={heading} tabIndex={-1}>{titles[route.view]}</h1>
         {route.view === 'overview' && <Overview />}
         {route.view === 'projects' && <Projects />}

@@ -1,15 +1,27 @@
-import type { FinishedRunStatus, Run, RunEvent, StartRun } from '@aicc/contracts';
+import type { FinishedRunStatus, ProviderId, Run, RunEvent, RunUsage, StartRun } from '@aicc/contracts';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 
 type Row = Record<string, SQLOutputValue>;
 
+const nullableNumber = (value: SQLOutputValue) => (value === null ? null : Number(value));
+
 function runFrom(row: Row): Run {
   return {
     id: String(row.id),
     workspaceId: String(row.workspace_id),
+    provider: row.provider as ProviderId,
+    model: row.model === null ? null : String(row.model),
     status: row.status as Run['status'],
     createdAt: String(row.created_at),
+    usage: row.usage_source === 'ollama'
+      ? {
+          source: 'ollama',
+          inputTokens: nullableNumber(row.usage_input_tokens),
+          outputTokens: nullableNumber(row.usage_output_tokens),
+          inferenceMs: nullableNumber(row.usage_inference_ms),
+        }
+      : null,
   };
 }
 
@@ -44,22 +56,27 @@ export function createRunStore(db: DatabaseSync) {
 
   return {
     enqueue(input: StartRun, key: string, now: number) {
+      const provider = input.provider ?? 'demo';
+      const model = input.model ?? null;
       return transaction(() => {
         const existing = db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND idempotency_key = ?')
           .get(input.workspaceId, key);
         if (existing) {
-          return existing.prompt === input.prompt
+          return existing.prompt === input.prompt && existing.provider === provider && existing.model === model
             ? { outcome: 'existing' as const, run: runFrom(existing) }
             : { outcome: 'conflict' as const };
         }
         if (!db.prepare('SELECT 1 FROM workspaces WHERE id = ?').get(input.workspaceId)) {
           return { outcome: 'missing-workspace' as const };
         }
-        const run: Run = { id: randomUUID(), workspaceId: input.workspaceId, status: 'queued', createdAt: new Date(now).toISOString() };
-        db.prepare('INSERT INTO runs (id, workspace_id, idempotency_key, prompt, status, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-          .run(run.id, run.workspaceId, key, input.prompt, run.status, run.createdAt);
+        const run: Run = {
+          id: randomUUID(), workspaceId: input.workspaceId, provider, model, status: 'queued',
+          createdAt: new Date(now).toISOString(), usage: null,
+        };
+        db.prepare('INSERT INTO runs (id, workspace_id, idempotency_key, prompt, status, created_at, provider, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(run.id, run.workspaceId, key, input.prompt, run.status, run.createdAt, provider, model);
         db.prepare('INSERT INTO run_jobs (run_id) VALUES (?)').run(run.id);
-        event(run.id, 'queued', 'Zadanie testowe dodano do kolejki.', now);
+        event(run.id, 'queued', provider === 'demo' ? 'Zadanie testowe dodano do kolejki.' : `Zadanie dla ${model} dodano do kolejki.`, now);
         return { outcome: 'created' as const, run };
       });
     },
@@ -80,7 +97,7 @@ export function createRunStore(db: DatabaseSync) {
         for (const row of expired) finish(String(row.run_id), 'interrupted', 'Wygasła dzierżawa workera.', now);
 
         const row = db.prepare(`
-          SELECT runs.id, runs.prompt FROM run_jobs JOIN runs ON runs.id = run_jobs.run_id
+          SELECT runs.id, runs.prompt, runs.provider, runs.model FROM run_jobs JOIN runs ON runs.id = run_jobs.run_id
           WHERE run_jobs.token IS NULL ORDER BY runs.created_at, runs.id LIMIT 1
         `).get();
         if (!row) return null;
@@ -88,8 +105,9 @@ export function createRunStore(db: DatabaseSync) {
         const token = randomUUID();
         db.prepare('UPDATE run_jobs SET token = ?, lease_until = ? WHERE run_id = ?').run(token, now + leaseMs, runId);
         setStatus.run('running', runId);
-        event(runId, 'running', 'Worker odebrał zadanie testowe.', now);
-        return { runId, token, prompt: String(row.prompt) };
+        const provider = row.provider as ProviderId;
+        event(runId, 'running', provider === 'demo' ? 'Worker odebrał zadanie testowe.' : 'Worker odebrał zadanie.', now);
+        return { runId, token, prompt: String(row.prompt), provider, model: row.model === null ? null : String(row.model) };
       });
     },
 
@@ -98,10 +116,19 @@ export function createRunStore(db: DatabaseSync) {
         .run(now + leaseMs, runId, token, now).changes);
     },
 
-    append(runId: string, token: string, message: string, now: number): boolean {
+    append(runId: string, token: string, message: string, now: number, kind: 'log' | 'output' = 'log'): boolean {
       return transaction(() => {
         if (!jobOwned.get(runId, token, now)) return false;
-        event(runId, 'log', message, now);
+        event(runId, kind, message, now);
+        return true;
+      });
+    },
+
+    recordUsage(runId: string, token: string, usage: RunUsage, now: number): boolean {
+      return transaction(() => {
+        if (!jobOwned.get(runId, token, now)) return false;
+        db.prepare('UPDATE runs SET usage_source = ?, usage_input_tokens = ?, usage_output_tokens = ?, usage_inference_ms = ? WHERE id = ?')
+          .run(usage.source, usage.inputTokens, usage.outputTokens, usage.inferenceMs, runId);
         return true;
       });
     },

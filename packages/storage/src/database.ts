@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const APPLICATION_ID = 0x41494343;
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 function pragmaInteger(db: DatabaseSync, pragma: 'application_id' | 'user_version'): number {
   return Number(db.prepare(`PRAGMA ${pragma}`).get()?.[pragma]);
@@ -68,6 +68,28 @@ function migrate(db: DatabaseSync): void {
         CREATE INDEX run_events_by_run ON run_events (run_id, id);
         CREATE INDEX run_jobs_by_lease ON run_jobs (lease_until);
         PRAGMA user_version = 2;
+      `);
+    }
+    if (databaseVersion(db) === 2) {
+      db.exec(`
+        ALTER TABLE runs ADD COLUMN provider TEXT NOT NULL DEFAULT 'demo' CHECK (provider IN ('demo', 'ollama'));
+        ALTER TABLE runs ADD COLUMN model TEXT;
+        ALTER TABLE runs ADD COLUMN usage_source TEXT CHECK (usage_source IS NULL OR usage_source = 'ollama');
+        ALTER TABLE runs ADD COLUMN usage_input_tokens INTEGER;
+        ALTER TABLE runs ADD COLUMN usage_output_tokens INTEGER;
+        ALTER TABLE runs ADD COLUMN usage_inference_ms INTEGER;
+        CREATE TABLE run_events_v3 (
+          id INTEGER PRIMARY KEY,
+          run_id TEXT NOT NULL REFERENCES runs(id),
+          kind TEXT NOT NULL CHECK (kind IN ('queued', 'running', 'log', 'output', 'succeeded', 'failed', 'interrupted')),
+          message TEXT NOT NULL,
+          at TEXT NOT NULL
+        ) STRICT;
+        INSERT INTO run_events_v3 (id, run_id, kind, message, at) SELECT id, run_id, kind, message, at FROM run_events;
+        DROP TABLE run_events;
+        ALTER TABLE run_events_v3 RENAME TO run_events;
+        CREATE INDEX run_events_by_run ON run_events (run_id, id);
+        PRAGMA user_version = 3;
       `);
     }
     db.exec('COMMIT');

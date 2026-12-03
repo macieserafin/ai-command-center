@@ -2,6 +2,7 @@ export const HEALTH_PATH = '/api/health';
 export const SESSION_PATH = '/api/v1/session';
 export const WORKSPACES_PATH = '/api/v1/workspaces';
 export const RUNS_PATH = '/api/v1/runs';
+export const PROVIDERS_PATH = '/api/v1/providers';
 
 export function runPath(runId: string): string {
   return `${RUNS_PATH}/${encodeURIComponent(runId)}`;
@@ -33,31 +34,76 @@ export function isFinishedRun(status: RunStatus): status is FinishedRunStatus {
   return status === 'succeeded' || status === 'failed' || status === 'interrupted';
 }
 
+export const PROVIDER_IDS = ['demo', 'ollama'] as const;
+export type ProviderId = (typeof PROVIDER_IDS)[number];
+export const MODEL_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$';
+
+/** Usage reported by the provider. A null field means the provider did not report it (unknown, not zero). */
+export interface RunUsage {
+  source: 'ollama';
+  inputTokens: number | null;
+  outputTokens: number | null;
+  inferenceMs: number | null;
+}
+
 export interface Run {
   id: string;
   workspaceId: string;
+  provider: ProviderId;
+  model: string | null;
   status: RunStatus;
   createdAt: string;
+  /** null when the provider reported no usage: unknown. */
+  usage: RunUsage | null;
 }
 
 export interface StartRun {
   workspaceId: string;
   prompt: string;
+  provider?: ProviderId;
+  model?: string;
 }
 
 export interface RunEvent {
   id: number;
   runId: string;
-  kind: RunStatus | 'log';
+  /** `output` carries model text; `log` carries progress messages. */
+  kind: RunStatus | 'log' | 'output';
   message: string;
   at: string;
 }
 
-export interface FakeWorkerInput {
-  prompt: string;
+export interface ProviderModel {
+  name: string;
+  sizeBytes: number | null;
+  family: string | null;
+  parameterSize: string | null;
 }
 
-export type FakeWorkerOutput = { kind: 'log' | 'result'; message: string };
+export interface ProviderStatus {
+  id: ProviderId;
+  name: string;
+  demo: boolean;
+  state: 'available' | 'unavailable' | 'error';
+  detail: string;
+  version: string | null;
+  models: ProviderModel[];
+  checkedAt: string;
+}
+
+export interface WorkerInput {
+  provider: ProviderId;
+  prompt: string;
+  model: string | null;
+  host: string | null;
+}
+
+export type WorkerOutput =
+  | { kind: 'log' | 'output'; message: string }
+  | { kind: 'usage'; usage: RunUsage }
+  | { kind: 'result'; message: string }
+  /** failed: the provider certainly did not complete the work. interrupted: the outcome is uncertain. */
+  | { kind: 'failed' | 'interrupted'; message: string };
 
 export function isControlPlaneHealth(value: unknown): value is typeof CONTROL_PLANE_HEALTH {
   return (

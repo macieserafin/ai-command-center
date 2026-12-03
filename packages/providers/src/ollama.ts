@@ -1,0 +1,132 @@
+import type { ProviderModel, ProviderStatus, RunUsage, WorkerOutput } from '@aicc/contracts';
+import { Ollama } from 'ollama';
+
+export const DEFAULT_OLLAMA_HOST = 'http://127.0.0.1:11434';
+const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const flushMs = 300;
+const flushChars = 1500;
+
+/** Validates the configured Ollama origin. Only loopback is allowed: AICC never sends prompts off the host. */
+export function ollamaHost(value: string | undefined = process.env.AICC_OLLAMA_HOST): string {
+  const url = new URL(value || DEFAULT_OLLAMA_HOST);
+  if (url.protocol !== 'http:' || !loopbackHosts.has(url.hostname) || url.username || url.password || url.pathname !== '/') {
+    throw new Error('AICC_OLLAMA_HOST must be a plain http:// loopback origin such as http://127.0.0.1:11434');
+  }
+  return url.origin;
+}
+
+function timedFetch(timeoutMs: number): typeof fetch {
+  return (input, init) => fetch(input, { ...init, signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(init?.signal ? [init.signal] : [])]) });
+}
+
+function count(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+export async function checkOllama(host: string, timeoutMs = 3000): Promise<ProviderStatus> {
+  const client = new Ollama({ host, fetch: timedFetch(timeoutMs) });
+  const base = { id: 'ollama' as const, name: 'Ollama', demo: false, checkedAt: new Date().toISOString() };
+  try {
+    const [{ version }, { models }] = await Promise.all([client.version(), client.list()]);
+    const list: ProviderModel[] = models.map((model) => ({
+      name: model.name,
+      sizeBytes: count(model.size),
+      family: model.details?.family || null,
+      parameterSize: model.details?.parameter_size || null,
+    }));
+    return {
+      ...base,
+      state: 'available',
+      version: typeof version === 'string' ? version : null,
+      models: list,
+      detail: list.length ? `Dostępne modele: ${list.length}.` : 'Ollama działa, ale nie ma zainstalowanych modeli. Pobierz model poleceniem `ollama pull`.',
+    };
+  } catch (error) {
+    const unreachable = error instanceof TypeError || (error instanceof Error && error.name === 'TimeoutError');
+    return {
+      ...base,
+      state: unreachable ? 'unavailable' : 'error',
+      version: null,
+      models: [],
+      detail: unreachable
+        ? `Brak połączenia z Ollama pod ${host}. Uruchom Ollama i sprawdź ponownie.`
+        : `Ollama zwróciło błąd: ${error instanceof Error ? error.message : 'nieznany'}.`,
+    };
+  }
+}
+
+function usageFrom(part: Record<string, unknown>): RunUsage | null {
+  const usage: RunUsage = {
+    source: 'ollama',
+    inputTokens: count(part.prompt_eval_count),
+    outputTokens: count(part.eval_count),
+    inferenceMs: count(part.total_duration) === null ? null : Math.round(Number(part.total_duration) / 1e6),
+  };
+  return usage.inputTokens === null && usage.outputTokens === null && usage.inferenceMs === null ? null : usage;
+}
+
+interface ChatInput {
+  host: string;
+  model: string;
+  prompt: string;
+}
+
+/**
+ * Streams one chat turn and reports it as worker outputs.
+ * - failed: Ollama refused the request or was unreachable, so no inference ran.
+ * - interrupted: the stream ended without `done` or was aborted by AICC. Aborting closes the HTTP
+ *   connection (transport); whether the server finished the inference is unknown.
+ */
+export async function runOllamaChat(input: ChatInput, emit: (output: WorkerOutput) => void, signal: AbortSignal): Promise<void> {
+  const client = new Ollama({ host: input.host });
+  let stream: AsyncIterable<Record<string, unknown>> & { abort(): void };
+  try {
+    stream = await client.chat({ model: input.model, messages: [{ role: 'user', content: input.prompt }], stream: true }) as unknown as typeof stream;
+  } catch (error) {
+    const status = (error as { status_code?: unknown }).status_code;
+    if (status === 404) emit({ kind: 'failed', message: `Model ${input.model} nie jest zainstalowany w Ollama. Pobierz go poleceniem \`ollama pull ${input.model}\`.` });
+    else if (typeof status === 'number') emit({ kind: 'failed', message: `Ollama odrzuciło żądanie (${status}): ${(error as Error).message}` });
+    else emit({ kind: 'failed', message: `Nie można połączyć się z Ollama pod ${input.host}. Żądanie nie zostało wysłane.` });
+    return;
+  }
+
+  const abort = () => stream.abort();
+  signal.addEventListener('abort', abort, { once: true });
+  emit({ kind: 'log', message: `Ollama przyjęło żądanie dla modelu ${input.model}.` });
+
+  let pending = '';
+  let lastFlush = Date.now();
+  const flush = () => {
+    if (pending) emit({ kind: 'output', message: pending });
+    pending = '';
+    lastFlush = Date.now();
+  };
+
+  try {
+    for await (const part of stream) {
+      const message = part.message as { content?: unknown } | undefined;
+      if (typeof message?.content === 'string') pending += message.content;
+      if (pending.length >= flushChars || Date.now() - lastFlush >= flushMs) flush();
+      if (part.done) {
+        flush();
+        const usage = usageFrom(part);
+        if (usage) emit({ kind: 'usage', usage });
+        const reason = typeof part.done_reason === 'string' && part.done_reason ? ` (${part.done_reason})` : '';
+        emit({ kind: 'result', message: `Model ${input.model} zakończył odpowiedź${reason}.` });
+        return;
+      }
+    }
+    flush();
+    emit({ kind: 'interrupted', message: 'Strumień Ollama zakończył się bez potwierdzenia końca odpowiedzi. Stan inferencji jest nieznany.' });
+  } catch (error) {
+    flush();
+    emit({
+      kind: 'interrupted',
+      message: signal.aborted
+        ? 'AICC przerwało połączenie z Ollama (transport). Stan inferencji po stronie serwera jest nieznany.'
+        : `Strumień Ollama został przerwany: ${error instanceof Error ? error.message : 'nieznany błąd'}. Stan inferencji jest nieznany.`,
+    });
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}

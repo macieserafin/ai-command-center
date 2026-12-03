@@ -1,9 +1,10 @@
 import { HEALTH_PATH, isControlPlaneHealth, RUNS_PATH, runEventsPath, runPath, WORKSPACES_PATH } from '@aicc/contracts';
-import type { Run, RunEvent, Workspace } from '@aicc/contracts';
+import type { ProviderId, Run, RunEvent, Workspace } from '@aicc/contracts';
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, ApiError, openSession } from './api';
 import { Empty, ErrorNotice, Loading, useResource } from './resource';
+import { loadProviders, ProviderBadge, ProviderCards, UsageFacts } from './providers';
 import { formatTime, isActive, isKnownStatus, StatusBadge } from './status';
 
 const pollMs = 1500;
@@ -72,6 +73,7 @@ export function Overview() {
   return (
     <>
       <Connection />
+      <ProviderCards />
       <section className="card" aria-labelledby="activity-heading">
         <h2 id="activity-heading">Aktywność projektów</h2>
         {resource.state === 'loading' && <Loading label="Ładowanie projektów…" />}
@@ -180,10 +182,21 @@ export function Projects() {
 export function Project({ workspaceId }: { workspaceId: string }) {
   const projects = useResource(() => api<Workspace[]>(WORKSPACES_PATH), 'projects');
   const runs = useResource(() => listRuns(workspaceId), `runs-${workspaceId}`, anyActive);
+  const providers = useResource(loadProviders, 'providers');
   const [prompt, setPrompt] = useState('');
+  const [provider, setProvider] = useState<ProviderId>('demo');
+  const [model, setModel] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const promptId = useId();
+  const providerId = useId();
+  const modelId = useId();
+  const ollama = providers.resource.state === 'ready'
+    ? providers.resource.data.find((candidate) => candidate.id === 'ollama')
+    : undefined;
+  const models = ollama?.models ?? [];
+  const selectedModel = models.some((candidate) => candidate.name === model) ? model : models[0]?.name ?? '';
+  const ollamaReady = ollama?.state === 'available' && models.length > 0;
 
   const workspace = projects.resource.state === 'ready'
     ? projects.resource.data.find((candidate) => candidate.id === workspaceId)
@@ -195,13 +208,17 @@ export function Project({ workspaceId }: { workspaceId: string }) {
       setError('Wpisz treść zadania.');
       return;
     }
+    if (provider === 'ollama' && !(ollamaReady && selectedModel)) {
+      setError('Ollama nie ma dostępnego modelu. Sprawdź kartę providera w Przeglądzie.');
+      return;
+    }
     setStarting(true);
     setError(null);
     try {
       const run = await api<Run>(RUNS_PATH, {
         method: 'POST',
         headers: { 'idempotency-key': crypto.randomUUID() },
-        body: JSON.stringify({ workspaceId, prompt }),
+        body: JSON.stringify(provider === 'demo' ? { workspaceId, prompt } : { workspaceId, prompt, provider, model: selectedModel }),
       });
       setPrompt('');
       location.hash = `#/runy/${run.id}`;
@@ -225,7 +242,33 @@ export function Project({ workspaceId }: { workspaceId: string }) {
       <section className="card" aria-labelledby="start-heading">
         <h2 id="start-heading">Nowe uruchomienie</h2>
         <form onSubmit={start} noValidate>
-          <label htmlFor={promptId}>Zadanie dla providera testowego</label>
+          <label htmlFor={providerId}>Provider</label>
+          <select id={providerId} value={provider} onChange={(event) => setProvider(event.target.value as ProviderId)}>
+            <option value="demo">Demo · provider testowy</option>
+            <option value="ollama">Ollama (lokalnie)</option>
+          </select>
+          {provider === 'demo' && (
+            <p className="demo-banner" role="note">
+              <strong>Tryb demonstracyjny.</strong> Provider testowy symuluje przebieg bez modelu, narzędzi i połączeń sieciowych.
+            </p>
+          )}
+          {provider === 'ollama' && (
+            <>
+              <label htmlFor={modelId}>Model</label>
+              <select id={modelId} value={selectedModel} onChange={(event) => setModel(event.target.value)} disabled={!ollamaReady}>
+                {models.map((candidate) => <option key={candidate.name} value={candidate.name}>{candidate.name}</option>)}
+              </select>
+              {providers.resource.state === 'loading' && <p className="muted" role="status">Sprawdzanie Ollama…</p>}
+              {providers.resource.state === 'error' && <ErrorNotice message={providers.resource.message} onRetry={providers.reload} />}
+              {ollama && !ollamaReady && (
+                <div className="notice notice-warning" role="status">
+                  <p>{ollama.detail}</p>
+                  <button type="button" onClick={providers.reload}>Sprawdź ponownie</button>
+                </div>
+              )}
+            </>
+          )}
+          <label htmlFor={promptId}>Zadanie</label>
           <textarea id={promptId} value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={2000} rows={3} />
           {error && <p className="field-error" role="alert">{error}</p>}
           <button type="submit" disabled={starting}>{starting ? 'Uruchamianie…' : 'Uruchom'}</button>
@@ -242,6 +285,7 @@ export function Project({ workspaceId }: { workspaceId: string }) {
               <li key={run.id}>
                 <a href={`#/runy/${run.id}`}>Run {run.id.slice(0, 8)}</a>
                 <StatusBadge status={run.status} />
+                <ProviderBadge provider={run.provider} model={run.model} />
                 <span className="muted">{formatTime(run.createdAt)}</span>
               </li>
             ))}
@@ -288,11 +332,17 @@ export function RunDetails({ runId }: { runId: string }) {
     };
   }, [runId, attempt]);
 
+  useEffect(() => {
+    if (stream === 'closed') reload();
+  }, [stream, reload]);
+
   if (resource.state === 'loading') return <Loading label="Ładowanie uruchomienia…" />;
   if (resource.state === 'error') return <ErrorNotice message={resource.message} onRetry={reload} />;
 
   const run = resource.data;
-  const lastStatus = [...events].reverse().find((event) => event.kind !== 'log')?.kind;
+  const lastStatus = [...events].reverse().find((event) => event.kind !== 'log' && event.kind !== 'output')?.kind;
+  const answer = events.filter((event) => event.kind === 'output').map((event) => event.message).join('');
+  const timeline = events.filter((event) => event.kind !== 'output');
   const status = lastStatus ?? run.status;
   const streamText: Record<StreamState, string> = {
     connecting: 'Łączenie ze strumieniem zdarzeń…',
@@ -308,22 +358,30 @@ export function RunDetails({ runId }: { runId: string }) {
         <h2 id="run-heading">Run {run.id.slice(0, 8)}</h2>
         <dl className="facts">
           <dt>Status</dt><dd><StatusBadge status={status} /></dd>
+          <dt>Provider</dt><dd><ProviderBadge provider={run.provider} model={run.model} /></dd>
           <dt>Utworzono</dt><dd>{formatTime(run.createdAt)}</dd>
           <dt>Identyfikator</dt><dd><code>{run.id}</code></dd>
           <dt>Projekt</dt><dd><a href={`#/projekty/${run.workspaceId}`}>Otwórz projekt</a></dd>
+          <UsageFacts run={run} />
         </dl>
         {status === 'interrupted' && (
           <p className="notice notice-warning">Run został przerwany bez potwierdzenia skutku. Nie jest ponawiany automatycznie.</p>
         )}
       </section>
+      {run.provider !== 'demo' && (
+        <section className="card" aria-labelledby="answer-heading">
+          <h2 id="answer-heading">Odpowiedź modelu</h2>
+          {answer ? <div className="answer">{answer}</div> : <Empty><p>Model nie zwrócił jeszcze treści.</p></Empty>}
+        </section>
+      )}
       <section className="card" aria-labelledby="events-heading">
         <h2 id="events-heading">Zdarzenia</h2>
         <p role="status" className="muted">{streamText[stream]}</p>
         {stream === 'failed' && <button type="button" onClick={() => setAttempt((value) => value + 1)}>Połącz ponownie</button>}
-        {events.length === 0 && stream !== 'failed' && <Empty><p>Brak zdarzeń do wyświetlenia.</p></Empty>}
-        {events.length > 0 && (
+        {timeline.length === 0 && stream !== 'failed' && <Empty><p>Brak zdarzeń do wyświetlenia.</p></Empty>}
+        {timeline.length > 0 && (
           <ol className="events" aria-label="Oś zdarzeń">
-            {events.map((event) => (
+            {timeline.map((event) => (
               <li key={event.id}>
                 <time dateTime={event.at}>{formatTime(event.at)}</time>
                 {event.kind === 'log' ? <span className="kind">log</span> : <StatusBadge status={event.kind} />}
