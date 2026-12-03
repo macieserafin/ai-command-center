@@ -46,7 +46,7 @@ export function registerRunRoutes(
     }
     const provider = request.body.provider ?? 'demo';
     const model = provider === 'demo' ? undefined : request.body.model;
-    if (provider !== 'demo' && !model) return reply.code(400).send({ error: 'A model is required for this provider' });
+    if (provider === 'ollama' && !model) return reply.code(400).send({ error: 'A model is required for this provider' });
     const result = store.enqueue({ workspaceId: request.body.workspaceId, prompt, provider, model }, key, Date.now());
     if (result.outcome === 'conflict') return reply.code(409).send({ error: 'Idempotency key already used' });
     if (result.outcome === 'missing-workspace') return reply.code(404).send({ error: 'Workspace not found' });

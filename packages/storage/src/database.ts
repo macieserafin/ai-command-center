@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const APPLICATION_ID = 0x41494343;
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 function pragmaInteger(db: DatabaseSync, pragma: 'application_id' | 'user_version'): number {
   return Number(db.prepare(`PRAGMA ${pragma}`).get()?.[pragma]);
@@ -23,6 +23,8 @@ export function databaseVersion(db: DatabaseSync): number {
 }
 
 function migrate(db: DatabaseSync): void {
+  // Rebuilding a referenced table (v4) needs foreign keys off; the pragma has no effect inside a transaction.
+  db.exec('PRAGMA foreign_keys = OFF');
   db.exec('BEGIN IMMEDIATE');
   try {
     const applicationId = pragmaInteger(db, 'application_id');
@@ -92,10 +94,39 @@ function migrate(db: DatabaseSync): void {
         PRAGMA user_version = 3;
       `);
     }
+    if (databaseVersion(db) === 3) {
+      db.exec(`
+        CREATE TABLE runs_v4 (
+          id TEXT PRIMARY KEY NOT NULL,
+          workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+          idempotency_key TEXT NOT NULL,
+          prompt TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'interrupted')),
+          created_at TEXT NOT NULL,
+          provider TEXT NOT NULL DEFAULT 'demo' CHECK (provider IN ('demo', 'ollama', 'codex')),
+          model TEXT,
+          usage_source TEXT CHECK (usage_source IS NULL OR usage_source IN ('ollama', 'codex')),
+          usage_input_tokens INTEGER,
+          usage_output_tokens INTEGER,
+          usage_inference_ms INTEGER,
+          UNIQUE (workspace_id, idempotency_key)
+        ) STRICT;
+        INSERT INTO runs_v4 (id, workspace_id, idempotency_key, prompt, status, created_at, provider, model,
+          usage_source, usage_input_tokens, usage_output_tokens, usage_inference_ms)
+        SELECT id, workspace_id, idempotency_key, prompt, status, created_at, provider, model,
+          usage_source, usage_input_tokens, usage_output_tokens, usage_inference_ms FROM runs;
+        DROP TABLE runs;
+        ALTER TABLE runs_v4 RENAME TO runs;
+        PRAGMA user_version = 4;
+      `);
+    }
+    if (db.prepare('PRAGMA foreign_key_check').all().length > 0) throw new Error('AICC database has broken references');
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
   }
 }
 

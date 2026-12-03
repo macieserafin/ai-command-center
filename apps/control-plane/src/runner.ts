@@ -1,4 +1,6 @@
+import { USAGE_SOURCES } from '@aicc/contracts';
 import type { ProviderId, WorkerInput, WorkerOutput } from '@aicc/contracts';
+import { codexEnvironment } from '@aicc/providers';
 import type { createRunStore } from '@aicc/storage';
 import type { FastifyInstance } from 'fastify';
 import { fork } from 'node:child_process';
@@ -11,6 +13,7 @@ const maximumMessage = 4096;
 
 export interface RunnerOptions {
   ollamaHost: string;
+  codexExecutable: () => string | null;
   /** Upper bound for one run, per provider. */
   maximumRunMs: Record<ProviderId, number>;
 }
@@ -21,7 +24,7 @@ function isWorkerOutput(value: unknown): value is WorkerOutput {
   if (output.kind === 'usage') {
     const usage = output.usage as Record<string, unknown> | undefined;
     const field = (name: string) => usage?.[name] === null || (typeof usage?.[name] === 'number' && Number.isSafeInteger(usage[name]) && Number(usage[name]) >= 0);
-    return usage?.source === 'ollama' && field('inputTokens') && field('outputTokens') && field('inferenceMs');
+    return (USAGE_SOURCES as readonly unknown[]).includes(usage?.source) && field('inputTokens') && field('outputTokens') && field('inferenceMs');
   }
   return ['log', 'output', 'result', 'failed', 'interrupted'].includes(String(output.kind)) &&
     typeof output.message === 'string' && output.message.length <= maximumMessage;
@@ -49,9 +52,23 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
 
     const claim = store.claim(now, leaseMs);
     if (!claim) return;
+    let executable: string | null = null;
+    if (claim.provider === 'codex') {
+      try {
+        executable = options.codexExecutable();
+      } catch {
+        executable = null;
+      }
+      if (!executable) {
+        store.complete(claim.runId, claim.token, 'failed', 'Nie znaleziono Codex. Tura nie została rozpoczęta.', now);
+        return;
+      }
+    }
     let child: ChildProcess;
     try {
-      child = fork(workerEntry, [], { execArgv: [], env: {}, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+      // The worker gets no environment, except what Codex needs to find its login and the network.
+      const env = claim.provider === 'codex' ? codexEnvironment() : {};
+      child = fork(workerEntry, [], { execArgv: [], env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
     } catch {
       store.complete(claim.runId, claim.token, 'failed', 'Worker nie uruchomił się.', Date.now());
       return;
@@ -91,6 +108,8 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
       prompt: claim.prompt,
       model: claim.model,
       host: claim.provider === 'ollama' ? options.ollamaHost : null,
+      executable,
+      cwd: claim.provider === 'codex' ? claim.directory : null,
     };
     child.send(input, (error) => {
       if (error && !stopping) {

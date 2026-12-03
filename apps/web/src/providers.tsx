@@ -16,7 +16,9 @@ const stateText: Record<ProviderStatus['state'], string> = {
 
 export function ProviderBadge({ provider, model }: Pick<Run, 'provider' | 'model'>) {
   if (provider === 'demo') return <span className="tag tag-demo">Demo · provider testowy</span>;
-  return <span className="tag">{provider === 'ollama' ? 'Ollama' : 'Nieznany provider'}{model ? ` · ${model}` : ''}</span>;
+  const name = provider === 'ollama' ? 'Ollama' : provider === 'codex' ? 'Codex' : 'Nieznany provider';
+  const fallback = provider === 'codex' ? ' · model domyślny' : '';
+  return <span className="tag">{name}{model ? ` · ${model}` : fallback}</span>;
 }
 
 export function ProviderCards() {
@@ -37,6 +39,11 @@ export function ProviderCards() {
                   {provider.demo && <span className="tag tag-demo">Demo</span>}
                   <span className={`status provider-${provider.state}`}>{stateText[provider.state] ?? 'Nieznany'}</span>
                 </p>
+                {(provider.mode || provider.profile) && (
+                  <p className="muted small">
+                    {[provider.mode && `Tryb: ${provider.mode}`, provider.profile && `Profil: ${provider.profile}`].filter(Boolean).join(' · ')}
+                  </p>
+                )}
                 <p className="muted">{provider.detail}</p>
                 {provider.models.length > 0 && (
                   <p className="muted">Modele: {provider.models.map((model) => model.name).join(', ')}</p>
@@ -66,8 +73,8 @@ export function UsageFacts({ run }: { run: Run }) {
     <>
       <dt>Tokeny wejścia</dt><dd>{amount(usage.inputTokens)}</dd>
       <dt>Tokeny wyjścia</dt><dd>{amount(usage.outputTokens)}</dd>
-      <dt>Czas inferencji</dt><dd>{amount(usage.inferenceMs, ' ms')}</dd>
-      <dt>Źródło pomiaru</dt><dd>Ollama (pomiar)</dd>
+      <dt>{usage.source === 'codex' ? 'Czas tury' : 'Czas inferencji'}</dt><dd>{amount(usage.inferenceMs, ' ms')}</dd>
+      <dt>Źródło pomiaru</dt><dd>{usage.source === 'codex' ? 'Codex' : 'Ollama'} (pomiar)</dd>
     </>
   );
 }

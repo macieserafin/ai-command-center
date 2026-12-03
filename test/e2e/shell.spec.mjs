@@ -21,6 +21,10 @@ test('overview lists providers and shows the empty state', async ({ page }) => {
   await expect(providers.getByRole('listitem', { name: 'Provider testowy' })).toContainText('Demo');
   await expect(providers.getByRole('listitem', { name: 'Ollama' })).toContainText('Dostępny');
   await expect(providers.getByRole('listitem', { name: 'Ollama' })).toContainText('demo-model:latest');
+  const codex = providers.getByRole('listitem', { name: 'Codex' });
+  await expect(codex).toContainText('Dostępny');
+  await expect(codex).toContainText('Tryb: ChatGPT (plus)');
+  await expect(codex).toContainText('Profil: P1 · tylko odczyt');
   await expect(page.getByRole('heading', { level: 1, name: 'Przegląd' })).toBeVisible();
   await expect(page.getByText('Połączono z lokalnym serwerem')).toBeVisible();
   await expect(page.getByText('Nie ma jeszcze projektów.')).toBeVisible();
@@ -90,6 +94,24 @@ test('a run on Ollama streams the model answer and reports measured usage', asyn
   await expect(page.getByText('42 ms')).toBeVisible();
   const events = page.getByRole('list', { name: 'Oś zdarzeń' });
   await expect(events).not.toContainText('Echo');
+});
+
+test('a run on Codex works read-only in the project and shows commands and usage', async ({ page }) => {
+  await page.goto('/#/projekty');
+  await page.getByRole('link', { name: 'Projekt E2E' }).click();
+  await page.getByLabel('Provider').selectOption('codex');
+  await expect(page.getByLabel('Model')).toHaveValue('');
+  await expect(page.getByText('sandboxie tylko do odczytu')).toBeVisible();
+  await page.getByLabel('Zadanie').fill('opisz projekt');
+  await page.getByRole('button', { name: 'Uruchom' }).click();
+
+  await expect(page).toHaveURL(/#\/runy\//);
+  await expect(page.getByRole('region', { name: 'Odpowiedź modelu' })).toContainText('Plik README zawiera opis projektu.');
+  await expect(page.getByText('Run zakończony. Historia jest kompletna.')).toBeVisible();
+  await expect(page.getByText('Codex · model domyślny').first()).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Oś zdarzeń' })).toContainText('Komenda w sandboxie: cat README.md');
+  await expect(page.getByText('1234 ms')).toBeVisible();
+  await expect(page.getByText('Codex (pomiar)')).toBeVisible();
 });
 
 test('overview shows errors with a retry and unknown run states', async ({ page }) => {

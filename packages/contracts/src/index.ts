@@ -34,13 +34,14 @@ export function isFinishedRun(status: RunStatus): status is FinishedRunStatus {
   return status === 'succeeded' || status === 'failed' || status === 'interrupted';
 }
 
-export const PROVIDER_IDS = ['demo', 'ollama'] as const;
+export const PROVIDER_IDS = ['demo', 'ollama', 'codex'] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 export const MODEL_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$';
 
 /** Usage reported by the provider. A null field means the provider did not report it (unknown, not zero). */
+export const USAGE_SOURCES = ['ollama', 'codex'] as const;
 export interface RunUsage {
-  source: 'ollama';
+  source: (typeof USAGE_SOURCES)[number];
   inputTokens: number | null;
   outputTokens: number | null;
   inferenceMs: number | null;
@@ -87,6 +88,10 @@ export interface ProviderStatus {
   state: 'available' | 'unavailable' | 'error';
   detail: string;
   version: string | null;
+  /** How the provider is reached or signed in, e.g. "ChatGPT" for Codex. null when not applicable. */
+  mode: string | null;
+  /** Execution profile applied by AICC, e.g. "P1 · tylko odczyt". null when not applicable. */
+  profile: string | null;
   models: ProviderModel[];
   checkedAt: string;
 }
@@ -95,7 +100,12 @@ export interface WorkerInput {
   provider: ProviderId;
   prompt: string;
   model: string | null;
+  /** Ollama origin (loopback). */
   host: string | null;
+  /** Codex executable resolved by the control plane. */
+  executable: string | null;
+  /** Canonical workspace directory the run is bound to. */
+  cwd: string | null;
 }
 
 export type WorkerOutput =

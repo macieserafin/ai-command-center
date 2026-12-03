@@ -25,7 +25,7 @@ function count(value: unknown): number | null {
 
 export async function checkOllama(host: string, timeoutMs = 3000): Promise<ProviderStatus> {
   const client = new Ollama({ host, fetch: timedFetch(timeoutMs) });
-  const base = { id: 'ollama' as const, name: 'Ollama', demo: false, checkedAt: new Date().toISOString() };
+  const base = { id: 'ollama' as const, name: 'Ollama', demo: false, mode: 'HTTP · loopback', profile: 'P0 · bez narzędzi', checkedAt: new Date().toISOString() };
   try {
     const [{ version }, { models }] = await Promise.all([client.version(), client.list()]);
     const list: ProviderModel[] = models.map((model) => ({

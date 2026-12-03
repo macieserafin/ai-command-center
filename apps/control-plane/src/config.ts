@@ -32,10 +32,18 @@ export function getPort(): number {
   return port;
 }
 
-export function getOllamaTimeoutMs(): number {
-  const configured = process.env.AICC_OLLAMA_TIMEOUT_MS;
-  if (configured === undefined) return 10 * 60_000;
+function timeoutMs(name: string, fallback: number): number {
+  const configured = process.env[name];
+  if (configured === undefined) return fallback;
   const value = Number(configured);
-  if (!/^\d{1,9}$/.test(configured) || value < 1000) throw new Error('AICC_OLLAMA_TIMEOUT_MS must be at least 1000');
+  if (!/^\d{1,9}$/.test(configured) || value < 1000) throw new Error(`${name} must be at least 1000`);
   return value;
+}
+
+export function getOllamaTimeoutMs(): number {
+  return timeoutMs('AICC_OLLAMA_TIMEOUT_MS', 10 * 60_000);
+}
+
+export function getCodexTimeoutMs(): number {
+  return timeoutMs('AICC_CODEX_TIMEOUT_MS', 30 * 60_000);
 }
