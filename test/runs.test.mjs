@@ -117,7 +117,7 @@ test('v1 workspace survives migration and only the active lease holder can finis
   second = openDatabase(filename);
   const owner = createRunStore(first);
   const rival = createRunStore(second);
-  assert.equal(first.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(first.prepare('PRAGMA user_version').get().user_version, 4);
   const queued = owner.enqueue({ workspaceId: 'saved', prompt: 'demo' }, 'persisted', 1000);
   assert.equal(queued.outcome, 'created');
 

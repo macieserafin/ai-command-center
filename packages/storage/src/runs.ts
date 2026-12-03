@@ -1,3 +1,4 @@
+import { USAGE_SOURCES } from '@aicc/contracts';
 import type { FinishedRunStatus, ProviderId, Run, RunEvent, RunUsage, StartRun } from '@aicc/contracts';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
@@ -14,9 +15,9 @@ function runFrom(row: Row): Run {
     model: row.model === null ? null : String(row.model),
     status: row.status as Run['status'],
     createdAt: String(row.created_at),
-    usage: row.usage_source === 'ollama'
+    usage: (USAGE_SOURCES as readonly SQLOutputValue[]).includes(row.usage_source)
       ? {
-          source: 'ollama',
+          source: row.usage_source as RunUsage['source'],
           inputTokens: nullableNumber(row.usage_input_tokens),
           outputTokens: nullableNumber(row.usage_output_tokens),
           inferenceMs: nullableNumber(row.usage_inference_ms),
@@ -97,7 +98,8 @@ export function createRunStore(db: DatabaseSync) {
         for (const row of expired) finish(String(row.run_id), 'interrupted', 'Wygasła dzierżawa workera.', now);
 
         const row = db.prepare(`
-          SELECT runs.id, runs.prompt, runs.provider, runs.model FROM run_jobs JOIN runs ON runs.id = run_jobs.run_id
+          SELECT runs.id, runs.prompt, runs.provider, runs.model, workspaces.directory FROM run_jobs
+          JOIN runs ON runs.id = run_jobs.run_id JOIN workspaces ON workspaces.id = runs.workspace_id
           WHERE run_jobs.token IS NULL ORDER BY runs.created_at, runs.id LIMIT 1
         `).get();
         if (!row) return null;
@@ -107,7 +109,10 @@ export function createRunStore(db: DatabaseSync) {
         setStatus.run('running', runId);
         const provider = row.provider as ProviderId;
         event(runId, 'running', provider === 'demo' ? 'Worker odebrał zadanie testowe.' : 'Worker odebrał zadanie.', now);
-        return { runId, token, prompt: String(row.prompt), provider, model: row.model === null ? null : String(row.model) };
+        return {
+          runId, token, prompt: String(row.prompt), provider, model: row.model === null ? null : String(row.model),
+          directory: String(row.directory),
+        };
       });
     },
 

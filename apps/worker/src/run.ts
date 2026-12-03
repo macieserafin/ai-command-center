@@ -1,5 +1,5 @@
 import type { WorkerInput, WorkerOutput } from '@aicc/contracts';
-import { runOllamaChat } from '@aicc/providers';
+import { runCodexTurn, runOllamaChat } from '@aicc/providers';
 
 const controller = new AbortController();
 process.once('SIGTERM', () => controller.abort());
@@ -18,8 +18,9 @@ function send(output: WorkerOutput): Promise<void> {
 function valid(input: unknown): input is WorkerInput {
   if (typeof input !== 'object' || input === null) return false;
   const value = input as Record<string, unknown>;
-  return typeof value.prompt === 'string' && (value.provider === 'demo' || value.provider === 'ollama') &&
-    (value.model === null || typeof value.model === 'string') && (value.host === null || typeof value.host === 'string');
+  const optional = (key: string) => value[key] === null || typeof value[key] === 'string';
+  return typeof value.prompt === 'string' && ['demo', 'ollama', 'codex'].includes(String(value.provider)) &&
+    optional('model') && optional('host') && optional('executable') && optional('cwd');
 }
 
 async function run(input: WorkerInput): Promise<void> {
@@ -28,14 +29,23 @@ async function run(input: WorkerInput): Promise<void> {
     await send({ kind: 'result', message: `Symulacja zakończona (${input.prompt.length} znaków wejścia).` });
     return;
   }
-  if (!input.model || !input.host) {
-    await send({ kind: 'failed', message: 'Brak modelu lub adresu Ollama.' });
-    return;
-  }
   const outputs: Promise<void>[] = [];
-  await runOllamaChat({ host: input.host, model: input.model, prompt: input.prompt }, (output) => {
+  const emit = (output: WorkerOutput) => {
     outputs.push(send(output));
-  }, controller.signal);
+  };
+  if (input.provider === 'codex') {
+    if (!input.executable || !input.cwd) {
+      await send({ kind: 'failed', message: 'Brak pliku Codex lub katalogu projektu.' });
+      return;
+    }
+    await runCodexTurn({ executable: input.executable, cwd: input.cwd, model: input.model, prompt: input.prompt }, emit, controller.signal);
+  } else {
+    if (!input.model || !input.host) {
+      await send({ kind: 'failed', message: 'Brak modelu lub adresu Ollama.' });
+      return;
+    }
+    await runOllamaChat({ host: input.host, model: input.model, prompt: input.prompt }, emit, controller.signal);
+  }
   await Promise.all(outputs);
 }
 

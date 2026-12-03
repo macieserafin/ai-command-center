@@ -3,8 +3,8 @@ import { createRunStore, createWorkspaceStore, openDatabase } from '@aicc/storag
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import { fileURLToPath } from 'node:url';
-import { getDatabaseFile, getOllamaTimeoutMs } from './config.js';
-import { ollamaHost as resolveOllamaHost } from '@aicc/providers';
+import { getCodexTimeoutMs, getDatabaseFile, getOllamaTimeoutMs } from './config.js';
+import { ollamaHost as resolveOllamaHost, resolveCodexExecutable } from '@aicc/providers';
 import { registerProviderRoutes } from './provider-routes.js';
 import { startRunner } from './runner.js';
 import { createLocalSession } from './local-session.js';
@@ -17,10 +17,17 @@ const localHost = /^(127\.0\.0\.1|localhost)(:\d{1,5})?$/i;
 export interface AppOptions {
   ollamaHost?: string;
   ollamaTimeoutMs?: number;
+  /** Codex executable; omitted means discovery on every check and run. null means not installed. */
+  codexExecutable?: string | null;
+  codexTimeoutMs?: number;
 }
 
 export function createApp(databaseFile = getDatabaseFile(), options: AppOptions = {}) {
   const ollamaHost = resolveOllamaHost(options.ollamaHost);
+  const codexExecutable = options.codexExecutable !== undefined
+    ? () => options.codexExecutable ?? null
+    : () => resolveCodexExecutable();
+  codexExecutable(); // fail fast on an invalid AICC_CODEX_PATH
   const app = Fastify({ ajv: { customOptions: { coerceTypes: false, removeAdditional: false } } });
   const database = openDatabase(databaseFile);
   app.addHook('onClose', async () => database.close());
@@ -39,10 +46,15 @@ export function createApp(databaseFile = getDatabaseFile(), options: AppOptions 
   const runs = createRunStore(database);
   registerWorkspaceRoutes(app, createWorkspaceStore(database), session);
   registerRunRoutes(app, runs, session);
-  registerProviderRoutes(app, session, ollamaHost);
+  registerProviderRoutes(app, session, ollamaHost, codexExecutable);
   startRunner(app, runs, {
     ollamaHost,
-    maximumRunMs: { demo: 15_000, ollama: options.ollamaTimeoutMs ?? getOllamaTimeoutMs() },
+    codexExecutable,
+    maximumRunMs: {
+      demo: 15_000,
+      ollama: options.ollamaTimeoutMs ?? getOllamaTimeoutMs(),
+      codex: options.codexTimeoutMs ?? getCodexTimeoutMs(),
+    },
   });
 
   app.register(fastifyStatic, { root: webRoot });

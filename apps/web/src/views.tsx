@@ -191,12 +191,15 @@ export function Project({ workspaceId }: { workspaceId: string }) {
   const promptId = useId();
   const providerId = useId();
   const modelId = useId();
-  const ollama = providers.resource.state === 'ready'
-    ? providers.resource.data.find((candidate) => candidate.id === 'ollama')
+  const status = providers.resource.state === 'ready' && provider !== 'demo'
+    ? providers.resource.data.find((candidate) => candidate.id === provider)
     : undefined;
-  const models = ollama?.models ?? [];
-  const selectedModel = models.some((candidate) => candidate.name === model) ? model : models[0]?.name ?? '';
-  const ollamaReady = ollama?.state === 'available' && models.length > 0;
+  const models = status?.models ?? [];
+  // Codex may run on its configured default model (empty value); Ollama needs an installed model.
+  const allowDefault = provider === 'codex';
+  const selectedModel = models.some((candidate) => candidate.name === model) ? model : allowDefault ? '' : models[0]?.name ?? '';
+  const ready = status?.state === 'available' && (allowDefault || models.length > 0);
+  const providerName = provider === 'codex' ? 'Codex' : 'Ollama';
 
   const workspace = projects.resource.state === 'ready'
     ? projects.resource.data.find((candidate) => candidate.id === workspaceId)
@@ -208,8 +211,8 @@ export function Project({ workspaceId }: { workspaceId: string }) {
       setError('Wpisz treść zadania.');
       return;
     }
-    if (provider === 'ollama' && !(ollamaReady && selectedModel)) {
-      setError('Ollama nie ma dostępnego modelu. Sprawdź kartę providera w Przeglądzie.');
+    if (provider !== 'demo' && !(ready && (allowDefault || selectedModel))) {
+      setError(`${providerName} nie jest gotowy. Sprawdź kartę providera w Przeglądzie.`);
       return;
     }
     setStarting(true);
@@ -218,7 +221,9 @@ export function Project({ workspaceId }: { workspaceId: string }) {
       const run = await api<Run>(RUNS_PATH, {
         method: 'POST',
         headers: { 'idempotency-key': crypto.randomUUID() },
-        body: JSON.stringify(provider === 'demo' ? { workspaceId, prompt } : { workspaceId, prompt, provider, model: selectedModel }),
+        body: JSON.stringify(provider === 'demo'
+          ? { workspaceId, prompt }
+          : { workspaceId, prompt, provider, ...(selectedModel ? { model: selectedModel } : {}) }),
       });
       setPrompt('');
       location.hash = `#/runy/${run.id}`;
@@ -246,23 +251,31 @@ export function Project({ workspaceId }: { workspaceId: string }) {
           <select id={providerId} value={provider} onChange={(event) => setProvider(event.target.value as ProviderId)}>
             <option value="demo">Demo · provider testowy</option>
             <option value="ollama">Ollama (lokalnie)</option>
+            <option value="codex">Codex · tylko odczyt projektu</option>
           </select>
           {provider === 'demo' && (
             <p className="demo-banner" role="note">
               <strong>Tryb demonstracyjny.</strong> Provider testowy symuluje przebieg bez modelu, narzędzi i połączeń sieciowych.
             </p>
           )}
-          {provider === 'ollama' && (
+          {provider === 'codex' && (
+            <p className="muted" role="note">
+              Codex pracuje w katalogu projektu w sandboxie tylko do odczytu. Nie zmienia plików, nie prosi o zgody
+              i nie używa wtyczek, MCP ani wyszukiwania w sieci.
+            </p>
+          )}
+          {provider !== 'demo' && (
             <>
               <label htmlFor={modelId}>Model</label>
-              <select id={modelId} value={selectedModel} onChange={(event) => setModel(event.target.value)} disabled={!ollamaReady}>
+              <select id={modelId} value={selectedModel} onChange={(event) => setModel(event.target.value)} disabled={!ready}>
+                {allowDefault && <option value="">Domyślny model Codex</option>}
                 {models.map((candidate) => <option key={candidate.name} value={candidate.name}>{candidate.name}</option>)}
               </select>
-              {providers.resource.state === 'loading' && <p className="muted" role="status">Sprawdzanie Ollama…</p>}
+              {providers.resource.state === 'loading' && <p className="muted" role="status">Sprawdzanie {providerName}…</p>}
               {providers.resource.state === 'error' && <ErrorNotice message={providers.resource.message} onRetry={providers.reload} />}
-              {ollama && !ollamaReady && (
+              {status && !ready && (
                 <div className="notice notice-warning" role="status">
-                  <p>{ollama.detail}</p>
+                  <p>{status.detail}</p>
                   <button type="button" onClick={providers.reload}>Sprawdź ponownie</button>
                 </div>
               )}

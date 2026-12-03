@@ -2,8 +2,12 @@ import { defineConfig, devices } from '@playwright/test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 process.env.AICC_E2E_DATA_DIR ??= mkdtempSync(join(tmpdir(), 'aicc-e2e-'));
+// The fake Codex reads flags from and writes observations to its CODEX_HOME.
+process.env.AICC_E2E_CODEX_HOME ??= mkdtempSync(join(tmpdir(), 'aicc-e2e-codex-'));
+const fakeCodex = fileURLToPath(new URL('./test/fixtures/fake-codex.mjs', import.meta.url));
 const port = 4321;
 const ollamaPort = 11439;
 
@@ -32,6 +36,8 @@ export default defineConfig({
         AICC_PORT: String(port),
         AICC_DATA_DIR: process.env.AICC_E2E_DATA_DIR,
         AICC_OLLAMA_HOST: `http://127.0.0.1:${ollamaPort}`,
+        AICC_CODEX_PATH: fakeCodex,
+        CODEX_HOME: process.env.AICC_E2E_CODEX_HOME,
       },
     },
   ],
