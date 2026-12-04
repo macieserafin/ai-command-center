@@ -54,6 +54,7 @@ export function createApp(databaseFile = getDatabaseFile(), options: AppOptions 
       demo: 15_000,
       ollama: options.ollamaTimeoutMs ?? getOllamaTimeoutMs(),
       codex: options.codexTimeoutMs ?? getCodexTimeoutMs(),
+      claude: 30 * 60_000,
     },
   });
 

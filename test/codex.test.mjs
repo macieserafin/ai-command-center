@@ -96,7 +96,7 @@ test('a turn runs read-only in the workspace and reports output, commands and us
   const outputs = await turn(workspace, 'opisz projekt');
   assert.equal(answer(outputs), 'Plik README zawiera opis projektu.\n\nGotowe.');
   assert.ok(outputs.some((output) => output.kind === 'log' && /Komenda w sandboxie: cat README.md · completed · kod 0/.test(output.message)));
-  assert.deepEqual(outputs.find((output) => output.kind === 'usage').usage, { source: 'codex', inputTokens: 120, outputTokens: 20, inferenceMs: 1234 });
+  assert.deepEqual(outputs.find((output) => output.kind === 'usage').usage, { source: 'codex', inputTokens: 120, outputTokens: 20, inferenceMs: 1234, estimatedCostUsd: null });
   assert.equal(outputs.at(-1).kind, 'result');
 
   const state = await observed();
@@ -197,8 +197,9 @@ async function controlPlaneRun(app, workspace) {
     await sleep(100);
   }
   assert.equal(current.status, 'succeeded');
-  assert.deepEqual(current.usage, { source: 'codex', inputTokens: 120, outputTokens: 20, inferenceMs: 1234 });
+  assert.deepEqual(current.usage, { source: 'codex', inputTokens: 120, outputTokens: 20, inferenceMs: 1234, estimatedCostUsd: null });
   const stream = await (await fetch(new URL(`${RUNS_PATH}/${run.id}/events`, origin), { headers: { cookie } })).text();
   const events = stream.split('\n\n').filter((block) => block.startsWith('id: ')).map((block) => JSON.parse(block.split('\ndata: ')[1]));
+  assert.equal(events[0].message, 'Zadanie dla codex (model domyślny) dodano do kolejki.');
   assert.match(events.filter((event) => event.kind === 'output').map((event) => event.message).join(''), /Plik README zawiera opis projektu/);
 }

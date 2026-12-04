@@ -34,17 +34,19 @@ export function isFinishedRun(status: RunStatus): status is FinishedRunStatus {
   return status === 'succeeded' || status === 'failed' || status === 'interrupted';
 }
 
-export const PROVIDER_IDS = ['demo', 'ollama', 'codex'] as const;
+export const PROVIDER_IDS = ['demo', 'ollama', 'codex', 'claude'] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 export const MODEL_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$';
 
 /** Usage reported by the provider. A null field means the provider did not report it (unknown, not zero). */
-export const USAGE_SOURCES = ['ollama', 'codex'] as const;
+export const USAGE_SOURCES = ['ollama', 'codex', 'claude'] as const;
 export interface RunUsage {
   source: (typeof USAGE_SOURCES)[number];
   inputTokens: number | null;
   outputTokens: number | null;
   inferenceMs: number | null;
+  /** The provider's own cost estimate in USD (e.g. Claude Code `total_cost_usd`). Never a billed cost. */
+  estimatedCostUsd: number | null;
 }
 
 export interface Run {
