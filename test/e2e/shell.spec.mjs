@@ -25,6 +25,11 @@ test('overview lists providers and shows the empty state', async ({ page }) => {
   await expect(codex).toContainText('Dostępny');
   await expect(codex).toContainText('Tryb: ChatGPT (plus)');
   await expect(codex).toContainText('Profil: P1 · tylko odczyt');
+  const claude = providers.getByRole('listitem', { name: 'Claude Code' });
+  await expect(claude).toContainText('Dostępny');
+  await expect(claude).toContainText('Tryb: Klucz API');
+  await expect(claude).toContainText('Limit kosztu runu: 0.5 USD');
+  await expect(page.getByText('sk-ant-e2e-fixture')).toHaveCount(0);
   await expect(page.getByRole('heading', { level: 1, name: 'Przegląd' })).toBeVisible();
   await expect(page.getByText('Połączono z lokalnym serwerem')).toBeVisible();
   await expect(page.getByText('Nie ma jeszcze projektów.')).toBeVisible();
@@ -112,6 +117,23 @@ test('a run on Codex works read-only in the project and shows commands and usage
   await expect(page.getByRole('list', { name: 'Oś zdarzeń' })).toContainText('Komenda w sandboxie: cat README.md');
   await expect(page.getByText('1234 ms')).toBeVisible();
   await expect(page.getByText('Codex (pomiar)')).toBeVisible();
+});
+
+test('a run on Claude Code reads the project and shows the cost as an estimate', async ({ page }) => {
+  await page.goto('/#/projekty');
+  await page.getByRole('link', { name: 'Projekt E2E' }).click();
+  await page.getByLabel('Provider').selectOption('claude');
+  await page.getByLabel('Model').selectOption('sonnet');
+  await expect(page.getByText('Rozlicza się z klucza API')).toBeVisible();
+  await page.getByLabel('Zadanie').fill('opisz projekt');
+  await page.getByRole('button', { name: 'Uruchom' }).click();
+
+  await expect(page).toHaveURL(/#\/runy\//);
+  await expect(page.getByRole('region', { name: 'Odpowiedź modelu' })).toContainText('README opisuje projekt.');
+  await expect(page.getByText('Run zakończony. Historia jest kompletna.')).toBeVisible();
+  await expect(page.getByText('Claude Code · sonnet').first()).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Oś zdarzeń' })).toContainText('Narzędzie Read: README.md');
+  await expect(page.getByText('0.0042 USD · estymacja providera, nie rozliczenie')).toBeVisible();
 });
 
 test('overview shows errors with a retry and unknown run states', async ({ page }) => {

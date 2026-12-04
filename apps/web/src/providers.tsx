@@ -16,8 +16,9 @@ const stateText: Record<ProviderStatus['state'], string> = {
 
 export function ProviderBadge({ provider, model }: Pick<Run, 'provider' | 'model'>) {
   if (provider === 'demo') return <span className="tag tag-demo">Demo · provider testowy</span>;
-  const name = provider === 'ollama' ? 'Ollama' : provider === 'codex' ? 'Codex' : 'Nieznany provider';
-  const fallback = provider === 'codex' ? ' · model domyślny' : '';
+  const names: Partial<Record<Run['provider'], string>> = { ollama: 'Ollama', codex: 'Codex', claude: 'Claude Code' };
+  const name = names[provider] ?? 'Nieznany provider';
+  const fallback = provider === 'codex' || provider === 'claude' ? ' · model domyślny' : '';
   return <span className="tag">{name}{model ? ` · ${model}` : fallback}</span>;
 }
 
@@ -65,6 +66,8 @@ function amount(value: number | null, unit = ''): string {
   return value === null ? 'nieznane' : `${value.toLocaleString('pl-PL')}${unit}`;
 }
 
+const sourceName: Record<string, string> = { ollama: 'Ollama', codex: 'Codex', claude: 'Claude Code' };
+
 export function UsageFacts({ run }: { run: Run }) {
   if (run.provider === 'demo') return <><dt>Użycie</dt><dd>nie dotyczy (provider testowy)</dd></>;
   const usage: RunUsage | null = run.usage;
@@ -73,8 +76,9 @@ export function UsageFacts({ run }: { run: Run }) {
     <>
       <dt>Tokeny wejścia</dt><dd>{amount(usage.inputTokens)}</dd>
       <dt>Tokeny wyjścia</dt><dd>{amount(usage.outputTokens)}</dd>
-      <dt>{usage.source === 'codex' ? 'Czas tury' : 'Czas inferencji'}</dt><dd>{amount(usage.inferenceMs, ' ms')}</dd>
-      <dt>Źródło pomiaru</dt><dd>{usage.source === 'codex' ? 'Codex' : 'Ollama'} (pomiar)</dd>
+      <dt>{usage.source === 'ollama' ? 'Czas inferencji' : 'Czas tury'}</dt><dd>{amount(usage.inferenceMs, ' ms')}</dd>
+      <dt>Źródło pomiaru</dt><dd>{sourceName[usage.source] ?? 'Nieznane'} (pomiar)</dd>
+      <dt>Koszt</dt><dd>{usage.estimatedCostUsd === null ? 'nieznany' : `${usage.estimatedCostUsd.toFixed(4)} USD · estymacja providera, nie rozliczenie`}</dd>
     </>
   );
 }
