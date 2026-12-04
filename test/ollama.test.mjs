@@ -91,7 +91,7 @@ test('a stream that breaks before done is interrupted, not failed', async (conte
 test('control plane runs an Ollama task end to end and reports providers', { timeout: 30000 }, async (context) => {
   const fake = await startFakeOllama();
   const directory = await mkdtemp(join(tmpdir(), 'aicc-ollama-run-'));
-  const app = createApp(join(directory, 'aicc.sqlite'), { ollamaHost: fake.host, ollamaTimeoutMs: 4000, codexExecutable: null });
+  const app = createApp(join(directory, 'aicc.sqlite'), { ollamaHost: fake.host, ollamaTimeoutMs: 4000, codexExecutable: null, claudeExecutable: null });
   context.after(async () => {
     await app.close();
     await fake.close();
@@ -103,7 +103,7 @@ test('control plane runs an Ollama task end to end and reports providers', { tim
   const headers = { origin, cookie, 'content-type': 'application/json' };
 
   const providers = await (await fetch(new URL(PROVIDERS_PATH, origin), { headers: { cookie } })).json();
-  assert.deepEqual(providers.map((provider) => [provider.id, provider.state, provider.demo]), [['demo', 'available', true], ['ollama', 'available', false], ['codex', 'unavailable', false]]);
+  assert.deepEqual(providers.map((provider) => [provider.id, provider.state, provider.demo]), [['demo', 'available', true], ['ollama', 'available', false], ['codex', 'unavailable', false], ['claude', 'unavailable', false]]);
 
   const workspace = await (await fetch(new URL(WORKSPACES_PATH, origin), {
     method: 'POST', headers, body: JSON.stringify({ name: 'Ollama', directory }),

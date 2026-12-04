@@ -3,8 +3,8 @@ import { createRunStore, createWorkspaceStore, openDatabase } from '@aicc/storag
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import { fileURLToPath } from 'node:url';
-import { getCodexTimeoutMs, getDatabaseFile, getOllamaTimeoutMs } from './config.js';
-import { ollamaHost as resolveOllamaHost, resolveCodexExecutable } from '@aicc/providers';
+import { getClaudeBudgetUsd, getClaudeTimeoutMs, getCodexTimeoutMs, getDatabaseFile, getOllamaTimeoutMs } from './config.js';
+import { ollamaHost as resolveOllamaHost, resolveClaudeExecutable, resolveCodexExecutable } from '@aicc/providers';
 import { registerProviderRoutes } from './provider-routes.js';
 import { startRunner } from './runner.js';
 import { createLocalSession } from './local-session.js';
@@ -20,6 +20,10 @@ export interface AppOptions {
   /** Codex executable; omitted means discovery on every check and run. null means not installed. */
   codexExecutable?: string | null;
   codexTimeoutMs?: number;
+  /** Claude Code executable; omitted means discovery. null means not installed. */
+  claudeExecutable?: string | null;
+  claudeTimeoutMs?: number;
+  claudeBudgetUsd?: number;
 }
 
 export function createApp(databaseFile = getDatabaseFile(), options: AppOptions = {}) {
@@ -28,6 +32,11 @@ export function createApp(databaseFile = getDatabaseFile(), options: AppOptions 
     ? () => options.codexExecutable ?? null
     : () => resolveCodexExecutable();
   codexExecutable(); // fail fast on an invalid AICC_CODEX_PATH
+  const claudeExecutable = options.claudeExecutable !== undefined
+    ? () => options.claudeExecutable ?? null
+    : () => resolveClaudeExecutable();
+  claudeExecutable();
+  const claudeBudgetUsd = options.claudeBudgetUsd ?? getClaudeBudgetUsd();
   const app = Fastify({ ajv: { customOptions: { coerceTypes: false, removeAdditional: false } } });
   const database = openDatabase(databaseFile);
   app.addHook('onClose', async () => database.close());
@@ -46,15 +55,17 @@ export function createApp(databaseFile = getDatabaseFile(), options: AppOptions 
   const runs = createRunStore(database);
   registerWorkspaceRoutes(app, createWorkspaceStore(database), session);
   registerRunRoutes(app, runs, session);
-  registerProviderRoutes(app, session, ollamaHost, codexExecutable);
+  registerProviderRoutes(app, session, { ollamaHost, codexExecutable, claudeExecutable, claudeBudgetUsd });
   startRunner(app, runs, {
     ollamaHost,
     codexExecutable,
+    claudeExecutable,
+    claudeBudgetUsd,
     maximumRunMs: {
       demo: 15_000,
       ollama: options.ollamaTimeoutMs ?? getOllamaTimeoutMs(),
       codex: options.codexTimeoutMs ?? getCodexTimeoutMs(),
-      claude: 30 * 60_000,
+      claude: options.claudeTimeoutMs ?? getClaudeTimeoutMs(),
     },
   });
 

@@ -162,7 +162,7 @@ test('a lost process, a failed turn and a writable sandbox are reported honestly
 
 test('control plane runs a Codex task in the project directory', { timeout: 30000 }, async (context) => {
   const { root, workspace } = await setup(context);
-  const app = createApp(join(root, 'aicc.sqlite'), { codexExecutable: fakeCodex, ollamaHost: 'http://127.0.0.1:9' });
+  const app = createApp(join(root, 'aicc.sqlite'), { codexExecutable: fakeCodex, claudeExecutable: null, ollamaHost: 'http://127.0.0.1:9' });
   try {
     await controlPlaneRun(app, workspace);
   } finally {

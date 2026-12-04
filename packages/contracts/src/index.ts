@@ -108,6 +108,8 @@ export interface WorkerInput {
   executable: string | null;
   /** Canonical workspace directory the run is bound to. */
   cwd: string | null;
+  /** Claude Code spend cap for the run (`--max-budget-usd`, an estimate). */
+  budgetUsd: number | null;
 }
 
 export type WorkerOutput =

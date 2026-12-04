@@ -1,15 +1,20 @@
 import { PROVIDERS_PATH } from '@aicc/contracts';
 import type { ProviderStatus } from '@aicc/contracts';
-import { checkCodex, checkOllama } from '@aicc/providers';
+import { checkClaude, checkCodex, checkOllama } from '@aicc/providers';
 import type { FastifyInstance } from 'fastify';
 import type { createLocalSession } from './local-session.js';
 
 export function registerProviderRoutes(
   app: FastifyInstance,
   session: ReturnType<typeof createLocalSession>,
-  ollamaHost: string,
-  codexExecutable: () => string | null,
+  providers: {
+    ollamaHost: string;
+    codexExecutable: () => string | null;
+    claudeExecutable: () => string | null;
+    claudeBudgetUsd: number;
+  },
 ): void {
+  const { ollamaHost, codexExecutable, claudeExecutable, claudeBudgetUsd } = providers;
   app.get(PROVIDERS_PATH, async (request, reply) => {
     const blocked = session.accept(request, reply);
     if (blocked) return blocked;
@@ -25,6 +30,10 @@ export function registerProviderRoutes(
       models: [],
       checkedAt: new Date().toISOString(),
     };
-    return reply.header('Cache-Control', 'no-store').send([demo, ...await Promise.all([checkOllama(ollamaHost), checkCodex(codexExecutable())])]);
+    return reply.header('Cache-Control', 'no-store').send([demo, ...await Promise.all([
+      checkOllama(ollamaHost),
+      checkCodex(codexExecutable()),
+      checkClaude(claudeExecutable(), claudeBudgetUsd),
+    ])]);
   });
 }
