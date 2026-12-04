@@ -47,3 +47,16 @@ export function getOllamaTimeoutMs(): number {
 export function getCodexTimeoutMs(): number {
   return timeoutMs('AICC_CODEX_TIMEOUT_MS', 30 * 60_000);
 }
+
+export function getClaudeTimeoutMs(): number {
+  return timeoutMs('AICC_CLAUDE_TIMEOUT_MS', 30 * 60_000);
+}
+
+/** Claude Code spend cap per run in USD (`--max-budget-usd`). The value is Claude Code's own estimate. */
+export function getClaudeBudgetUsd(): number {
+  const configured = process.env.AICC_CLAUDE_MAX_BUDGET_USD;
+  if (configured === undefined) return 1;
+  const value = Number(configured);
+  if (!/^\d{1,4}(\.\d{1,4})?$/.test(configured) || value <= 0) throw new Error('AICC_CLAUDE_MAX_BUDGET_USD must be a positive amount');
+  return value;
+}

@@ -1,5 +1,5 @@
 import type { WorkerInput, WorkerOutput } from '@aicc/contracts';
-import { runCodexTurn, runOllamaChat } from '@aicc/providers';
+import { runClaudeTurn, runCodexTurn, runOllamaChat } from '@aicc/providers';
 
 const controller = new AbortController();
 process.once('SIGTERM', () => controller.abort());
@@ -19,8 +19,9 @@ function valid(input: unknown): input is WorkerInput {
   if (typeof input !== 'object' || input === null) return false;
   const value = input as Record<string, unknown>;
   const optional = (key: string) => value[key] === null || typeof value[key] === 'string';
-  return typeof value.prompt === 'string' && ['demo', 'ollama', 'codex'].includes(String(value.provider)) &&
-    optional('model') && optional('host') && optional('executable') && optional('cwd');
+  return typeof value.prompt === 'string' && ['demo', 'ollama', 'codex', 'claude'].includes(String(value.provider)) &&
+    optional('model') && optional('host') && optional('executable') && optional('cwd') &&
+    (value.budgetUsd === null || (typeof value.budgetUsd === 'number' && value.budgetUsd > 0));
 }
 
 async function run(input: WorkerInput): Promise<void> {
@@ -33,7 +34,13 @@ async function run(input: WorkerInput): Promise<void> {
   const emit = (output: WorkerOutput) => {
     outputs.push(send(output));
   };
-  if (input.provider === 'codex') {
+  if (input.provider === 'claude') {
+    if (!input.executable || !input.cwd || !input.budgetUsd) {
+      await send({ kind: 'failed', message: 'Brak pliku Claude Code, katalogu projektu lub limitu kosztu.' });
+      return;
+    }
+    await runClaudeTurn({ executable: input.executable, cwd: input.cwd, model: input.model, prompt: input.prompt, budgetUsd: input.budgetUsd }, emit, controller.signal);
+  } else if (input.provider === 'codex') {
     if (!input.executable || !input.cwd) {
       await send({ kind: 'failed', message: 'Brak pliku Codex lub katalogu projektu.' });
       return;

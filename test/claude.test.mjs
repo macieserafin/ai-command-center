@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { createApp } from '../apps/control-plane/dist/app.js';
+import { PROVIDERS_PATH, RUNS_PATH, SESSION_PATH, WORKSPACES_PATH } from '../packages/contracts/dist/index.js';
 import { checkClaude, claudeArgs, runClaudeTurn } from '../packages/providers/dist/index.js';
 
 const fakeClaude = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
@@ -138,4 +140,41 @@ test('cancel ends every process; a lost process is interrupted, one that never s
   const early = await turn(workspace, 'early');
   assert.deepEqual(early.map((output) => output.kind), ['failed']);
   assert.match(early[0].message, /nie wystartował \(kod 2\)/);
+});
+
+test('control plane runs a Claude task with the key from its environment and never exposes it', { timeout: 30000 }, async (context) => {
+  const { root, workspace, observed } = await setup(context);
+  const app = createApp(join(root, 'aicc.sqlite'), {
+    claudeExecutable: fakeClaude, claudeBudgetUsd: 0.25, codexExecutable: null, ollamaHost: 'http://127.0.0.1:9',
+  });
+  try {
+    const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+    const session = await fetch(new URL(SESSION_PATH, origin), { method: 'POST', headers: { origin } });
+    const cookie = session.headers.get('set-cookie').split(';')[0];
+    const headers = { origin, cookie, 'content-type': 'application/json' };
+    const providers = await (await fetch(new URL(PROVIDERS_PATH, origin), { headers: { cookie } })).text();
+    assert.equal(JSON.parse(providers).find((provider) => provider.id === 'claude').state, 'available');
+    const project = await (await fetch(new URL(WORKSPACES_PATH, origin), {
+      method: 'POST', headers, body: JSON.stringify({ name: 'Claude', directory: workspace }),
+    })).json();
+    const run = await (await fetch(new URL(RUNS_PATH, origin), {
+      method: 'POST', headers: { ...headers, 'idempotency-key': 'claude-1' },
+      body: JSON.stringify({ workspaceId: project.id, prompt: 'opisz projekt', provider: 'claude', model: 'sonnet' }),
+    })).json();
+    let current;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      current = await (await fetch(new URL(`${RUNS_PATH}/${run.id}`, origin), { headers: { cookie } })).json();
+      if (!['queued', 'running'].includes(current.status)) break;
+      await sleep(100);
+    }
+    assert.equal(current.status, 'succeeded');
+    assert.equal(current.usage.estimatedCostUsd, 0.0042);
+    const stream = await (await fetch(new URL(`${RUNS_PATH}/${run.id}/events`, origin), { headers: { cookie } })).text();
+    for (const body of [providers, JSON.stringify(current), stream]) assert.equal(body.includes(key), false);
+    const { argv, hasKey } = (await observed()).at(-1);
+    assert.equal(hasKey, true, 'the worker passed the key through to Claude Code');
+    assert.equal(argv[argv.indexOf('--max-budget-usd') + 1], '0.25');
+  } finally {
+    await app.close();
+  }
 });
