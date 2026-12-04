@@ -21,6 +21,7 @@ function runFrom(row: Row): Run {
           inputTokens: nullableNumber(row.usage_input_tokens),
           outputTokens: nullableNumber(row.usage_output_tokens),
           inferenceMs: nullableNumber(row.usage_inference_ms),
+          estimatedCostUsd: nullableNumber(row.usage_estimated_cost_usd),
         }
       : null,
   };
@@ -77,7 +78,8 @@ export function createRunStore(db: DatabaseSync) {
         db.prepare('INSERT INTO runs (id, workspace_id, idempotency_key, prompt, status, created_at, provider, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
           .run(run.id, run.workspaceId, key, input.prompt, run.status, run.createdAt, provider, model);
         db.prepare('INSERT INTO run_jobs (run_id) VALUES (?)').run(run.id);
-        event(run.id, 'queued', provider === 'demo' ? 'Zadanie testowe dodano do kolejki.' : `Zadanie dla ${model} dodano do kolejki.`, now);
+        const target = provider === 'demo' ? 'testowe' : `dla ${model ?? `${provider} (model domyślny)`}`;
+        event(run.id, 'queued', `Zadanie ${target} dodano do kolejki.`, now);
         return { outcome: 'created' as const, run };
       });
     },
@@ -132,8 +134,9 @@ export function createRunStore(db: DatabaseSync) {
     recordUsage(runId: string, token: string, usage: RunUsage, now: number): boolean {
       return transaction(() => {
         if (!jobOwned.get(runId, token, now)) return false;
-        db.prepare('UPDATE runs SET usage_source = ?, usage_input_tokens = ?, usage_output_tokens = ?, usage_inference_ms = ? WHERE id = ?')
-          .run(usage.source, usage.inputTokens, usage.outputTokens, usage.inferenceMs, runId);
+        db.prepare(`UPDATE runs SET usage_source = ?, usage_input_tokens = ?, usage_output_tokens = ?, usage_inference_ms = ?,
+          usage_estimated_cost_usd = ? WHERE id = ?`)
+          .run(usage.source, usage.inputTokens, usage.outputTokens, usage.inferenceMs, usage.estimatedCostUsd, runId);
         return true;
       });
     },

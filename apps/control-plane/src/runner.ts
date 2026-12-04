@@ -24,7 +24,9 @@ function isWorkerOutput(value: unknown): value is WorkerOutput {
   if (output.kind === 'usage') {
     const usage = output.usage as Record<string, unknown> | undefined;
     const field = (name: string) => usage?.[name] === null || (typeof usage?.[name] === 'number' && Number.isSafeInteger(usage[name]) && Number(usage[name]) >= 0);
-    return (USAGE_SOURCES as readonly unknown[]).includes(usage?.source) && field('inputTokens') && field('outputTokens') && field('inferenceMs');
+    const cost = usage?.estimatedCostUsd;
+    const estimate = cost === null || (typeof cost === 'number' && Number.isFinite(cost) && cost >= 0);
+    return (USAGE_SOURCES as readonly unknown[]).includes(usage?.source) && field('inputTokens') && field('outputTokens') && field('inferenceMs') && estimate;
   }
   return ['log', 'output', 'result', 'failed', 'interrupted'].includes(String(output.kind)) &&
     typeof output.message === 'string' && output.message.length <= maximumMessage;
@@ -52,6 +54,10 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
 
     const claim = store.claim(now, leaseMs);
     if (!claim) return;
+    if (claim.provider === 'claude') {
+      store.complete(claim.runId, claim.token, 'failed', 'Provider Claude Code nie jest jeszcze obsługiwany w tej wersji AICC.', now);
+      return;
+    }
     let executable: string | null = null;
     if (claim.provider === 'codex') {
       try {

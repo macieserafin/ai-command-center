@@ -433,6 +433,7 @@ export async function runCodexTurn(input: TurnInput, emit: (output: WorkerOutput
       inputTokens: usage ? count(usage.inputTokens) : null,
       outputTokens: usage ? count(usage.outputTokens) : null,
       inferenceMs: count(outcome.durationMs),
+      estimatedCostUsd: null,
     };
     if (runUsage.inputTokens !== null || runUsage.outputTokens !== null || runUsage.inferenceMs !== null) {
       emit({ kind: 'usage', usage: runUsage });

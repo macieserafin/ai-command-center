@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const APPLICATION_ID = 0x41494343;
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 function pragmaInteger(db: DatabaseSync, pragma: 'application_id' | 'user_version'): number {
   return Number(db.prepare(`PRAGMA ${pragma}`).get()?.[pragma]);
@@ -118,6 +118,33 @@ function migrate(db: DatabaseSync): void {
         DROP TABLE runs;
         ALTER TABLE runs_v4 RENAME TO runs;
         PRAGMA user_version = 4;
+      `);
+    }
+    if (databaseVersion(db) === 4) {
+      db.exec(`
+        CREATE TABLE runs_v5 (
+          id TEXT PRIMARY KEY NOT NULL,
+          workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+          idempotency_key TEXT NOT NULL,
+          prompt TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'interrupted')),
+          created_at TEXT NOT NULL,
+          provider TEXT NOT NULL DEFAULT 'demo' CHECK (provider IN ('demo', 'ollama', 'codex', 'claude')),
+          model TEXT,
+          usage_source TEXT CHECK (usage_source IS NULL OR usage_source IN ('ollama', 'codex', 'claude')),
+          usage_input_tokens INTEGER,
+          usage_output_tokens INTEGER,
+          usage_inference_ms INTEGER,
+          usage_estimated_cost_usd REAL CHECK (usage_estimated_cost_usd IS NULL OR usage_estimated_cost_usd >= 0),
+          UNIQUE (workspace_id, idempotency_key)
+        ) STRICT;
+        INSERT INTO runs_v5 (id, workspace_id, idempotency_key, prompt, status, created_at, provider, model,
+          usage_source, usage_input_tokens, usage_output_tokens, usage_inference_ms)
+        SELECT id, workspace_id, idempotency_key, prompt, status, created_at, provider, model,
+          usage_source, usage_input_tokens, usage_output_tokens, usage_inference_ms FROM runs;
+        DROP TABLE runs;
+        ALTER TABLE runs_v5 RENAME TO runs;
+        PRAGMA user_version = 5;
       `);
     }
     if (db.prepare('PRAGMA foreign_key_check').all().length > 0) throw new Error('AICC database has broken references');

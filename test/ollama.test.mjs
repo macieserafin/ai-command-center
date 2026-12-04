@@ -41,7 +41,7 @@ test('a fragmented stream becomes model output with measured usage', async (cont
   const outputs = await chat(fake.host, 'demo-model:latest');
   const text = outputs.filter((output) => output.kind === 'output').map((output) => output.message).join('');
   assert.equal(text, 'Echo: hej.');
-  assert.deepEqual(outputs.find((output) => output.kind === 'usage').usage, { source: 'ollama', inputTokens: 12, outputTokens: 3, inferenceMs: 42 });
+  assert.deepEqual(outputs.find((output) => output.kind === 'usage').usage, { source: 'ollama', inputTokens: 12, outputTokens: 3, inferenceMs: 42, estimatedCostUsd: null });
   assert.equal(outputs.at(-1).kind, 'result');
 });
 
@@ -139,7 +139,7 @@ test('control plane runs an Ollama task end to end and reports providers', { tim
 
   const finished = await settled(run.id);
   assert.equal(finished.status, 'succeeded');
-  assert.deepEqual(finished.usage, { source: 'ollama', inputTokens: 12, outputTokens: 3, inferenceMs: 42 });
+  assert.deepEqual(finished.usage, { source: 'ollama', inputTokens: 12, outputTokens: 3, inferenceMs: 42, estimatedCostUsd: null });
   const stream = await (await fetch(new URL(`${RUNS_PATH}/${run.id}/events`, origin), { headers: { cookie } })).text();
   const events = stream.split('\n\n').filter((block) => block.startsWith('id: ')).map((block) => JSON.parse(block.split('\ndata: ')[1]));
   assert.equal(events.filter((event) => event.kind === 'output').map((event) => event.message).join(''), 'Echo: test.');
