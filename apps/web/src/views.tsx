@@ -195,11 +195,11 @@ export function Project({ workspaceId }: { workspaceId: string }) {
     ? providers.resource.data.find((candidate) => candidate.id === provider)
     : undefined;
   const models = status?.models ?? [];
-  // Codex may run on its configured default model (empty value); Ollama needs an installed model.
-  const allowDefault = provider === 'codex';
+  // Codex and Claude Code may run on their default model (empty value); Ollama needs an installed model.
+  const allowDefault = provider === 'codex' || provider === 'claude';
   const selectedModel = models.some((candidate) => candidate.name === model) ? model : allowDefault ? '' : models[0]?.name ?? '';
   const ready = status?.state === 'available' && (allowDefault || models.length > 0);
-  const providerName = provider === 'codex' ? 'Codex' : 'Ollama';
+  const providerName = provider === 'codex' ? 'Codex' : provider === 'claude' ? 'Claude Code' : 'Ollama';
 
   const workspace = projects.resource.state === 'ready'
     ? projects.resource.data.find((candidate) => candidate.id === workspaceId)
@@ -252,6 +252,7 @@ export function Project({ workspaceId }: { workspaceId: string }) {
             <option value="demo">Demo · provider testowy</option>
             <option value="ollama">Ollama (lokalnie)</option>
             <option value="codex">Codex · tylko odczyt projektu</option>
+            <option value="claude">Claude Code · tylko odczyt projektu (klucz API)</option>
           </select>
           {provider === 'demo' && (
             <p className="demo-banner" role="note">
@@ -264,11 +265,17 @@ export function Project({ workspaceId }: { workspaceId: string }) {
               i nie używa wtyczek, MCP ani wyszukiwania w sieci.
             </p>
           )}
+          {provider === 'claude' && (
+            <p className="muted" role="note">
+              Claude Code czyta pliki projektu (Read, Grep, Glob) bez poleceń, zapisu i MCP. Rozlicza się z klucza API,
+              a każdy run ma limit kosztu podany na karcie providera.
+            </p>
+          )}
           {provider !== 'demo' && (
             <>
               <label htmlFor={modelId}>Model</label>
               <select id={modelId} value={selectedModel} onChange={(event) => setModel(event.target.value)} disabled={!ready}>
-                {allowDefault && <option value="">Domyślny model Codex</option>}
+                {allowDefault && <option value="">Domyślny model {providerName}</option>}
                 {models.map((candidate) => <option key={candidate.name} value={candidate.name}>{candidate.name}</option>)}
               </select>
               {providers.resource.state === 'loading' && <p className="muted" role="status">Sprawdzanie {providerName}…</p>}
@@ -284,7 +291,10 @@ export function Project({ workspaceId }: { workspaceId: string }) {
           <label htmlFor={promptId}>Zadanie</label>
           <textarea id={promptId} value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={2000} rows={3} />
           {error && <p className="field-error" role="alert">{error}</p>}
-          <button type="submit" disabled={starting}>{starting ? 'Uruchamianie…' : 'Uruchom'}</button>
+          {/* Wait for the provider check: submitting before it ends would report a ready provider as unavailable. */}
+          <button type="submit" disabled={starting || (provider !== 'demo' && providers.resource.state === 'loading')}>
+            {starting ? 'Uruchamianie…' : 'Uruchom'}
+          </button>
         </form>
       </section>
       <section className="card" aria-labelledby="runs-heading">
