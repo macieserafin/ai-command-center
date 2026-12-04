@@ -291,7 +291,10 @@ export function Project({ workspaceId }: { workspaceId: string }) {
           <label htmlFor={promptId}>Zadanie</label>
           <textarea id={promptId} value={prompt} onChange={(event) => setPrompt(event.target.value)} maxLength={2000} rows={3} />
           {error && <p className="field-error" role="alert">{error}</p>}
-          <button type="submit" disabled={starting}>{starting ? 'Uruchamianie…' : 'Uruchom'}</button>
+          {/* Wait for the provider check: submitting before it ends would report a ready provider as unavailable. */}
+          <button type="submit" disabled={starting || (provider !== 'demo' && providers.resource.state === 'loading')}>
+            {starting ? 'Uruchamianie…' : 'Uruchom'}
+          </button>
         </form>
       </section>
       <section className="card" aria-labelledby="runs-heading">
