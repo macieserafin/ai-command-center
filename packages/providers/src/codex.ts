@@ -1,13 +1,12 @@
 import type { ProviderModel, ProviderStatus, RunUsage, WorkerOutput } from '@aicc/contracts';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { accessSync, constants, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, isAbsolute, join } from 'node:path';
 import { RpcSession } from './codex/vendor/rpc/index.js';
 import type { RpcInboundRequest, RpcNotificationMessage } from './codex/vendor/rpc/index.js';
 import { StdioTransport } from './codex/vendor/transport/stdioTransport.js';
 import type { JsonValue } from './codex/vendor/transport/transport.js';
+import { allowEnvironment, command, findExecutable, killTree, track } from './process.js';
 
 /** Codex release the adapter was verified against (`codex app-server generate-ts`). */
 export const TESTED_CODEX_VERSION = '0.171.0-alpha.13.2';
@@ -32,35 +31,15 @@ const approvalDecisions: Record<string, JsonValue> = {
   execCommandApproval: { decision: 'denied' },
   applyPatchApproval: { decision: 'denied' },
 };
-const environmentKeys = [
-  'HOME', 'USERPROFILE', 'PATH', 'Path', 'PATHEXT', 'CODEX_HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'USER', 'LOGNAME',
-  'SHELL', 'SystemRoot', 'SYSTEMROOT', 'APPDATA', 'LOCALAPPDATA', 'ComSpec', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY',
-  'http_proxy', 'https_proxy', 'no_proxy', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
-];
-const bundledExecutables = [
-  '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex',
-  '/Applications/Codex.app/Contents/Resources/codex',
-];
+const bundledExecutables = process.platform === 'darwin'
+  ? ['/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex', '/Applications/Codex.app/Contents/Resources/codex']
+  : [];
 const flushMs = 300;
 const flushChars = 1500;
-const running = new Set<ChildProcess>();
 
 /** Variables Codex needs to find its login and reach the network. Nothing else from AICC's environment. */
 export function codexEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const result: NodeJS.ProcessEnv = {};
-  for (const key of environmentKeys) if (env[key] !== undefined) result[key] = env[key];
-  return result;
-}
-
-function executableFile(path: string): boolean {
-  try {
-    if (!statSync(path).isFile()) return false;
-    const script = /\.(c|m)?js$/.test(path);
-    accessSync(path, process.platform === 'win32' || script ? constants.R_OK : constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
+  return allowEnvironment(['CODEX_HOME'], env);
 }
 
 /**
@@ -68,54 +47,7 @@ function executableFile(path: string): boolean {
  * with the ChatGPT or Codex app on macOS. Returns null when Codex is not installed.
  */
 export function resolveCodexExecutable(env: NodeJS.ProcessEnv = process.env): string | null {
-  const configured = env.AICC_CODEX_PATH;
-  if (configured) {
-    if (!isAbsolute(configured) || !executableFile(configured)) {
-      throw new Error('AICC_CODEX_PATH must be an absolute path to an existing Codex executable');
-    }
-    return configured;
-  }
-  const names = process.platform === 'win32' ? ['codex.exe'] : ['codex'];
-  for (const directory of (env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean)) {
-    for (const name of names) {
-      const candidate = join(directory, name);
-      if (executableFile(candidate)) return candidate;
-    }
-  }
-  if (process.platform === 'darwin') return bundledExecutables.find(executableFile) ?? null;
-  return null;
-}
-
-function command(executable: string): [string, string[]] {
-  // A JavaScript entry point (test fixtures, wrappers) runs on the current Node binary.
-  return /\.(c|m)?js$/.test(executable) ? [process.execPath, [executable]] : [executable, []];
-}
-
-/** Ends the app-server and every process it started (shell commands run as its descendants). */
-function killTree(child: ChildProcess): void {
-  if (child.pid === undefined) return;
-  if (process.platform === 'win32') {
-    if (child.exitCode === null && child.signalCode === null) {
-      spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-    }
-    return;
-  }
-  try {
-    // The app-server leads its own process group, so this also reaches commands that outlived it.
-    process.kill(-child.pid, 'SIGKILL');
-  } catch {
-    // ESRCH: the group is already gone.
-  }
-}
-
-let exitHook = false;
-function track(child: ChildProcess): void {
-  running.add(child);
-  child.once('exit', () => running.delete(child));
-  if (!exitHook) {
-    exitHook = true;
-    process.once('exit', () => running.forEach(killTree));
-  }
+  return findExecutable('AICC_CODEX_PATH', 'codex', bundledExecutables, env);
 }
 
 function tomlKey(name: string): string {
