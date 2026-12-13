@@ -60,3 +60,23 @@ export function getClaudeBudgetUsd(): number {
   if (!/^\d{1,4}(\.\d{1,4})?$/.test(configured) || value <= 0) throw new Error('AICC_CLAUDE_MAX_BUDGET_USD must be a positive amount');
   return value;
 }
+
+/**
+ * Runs that may work at the same time, per agent. Subscriptions have usage limits and Ollama shares one
+ * machine, so the defaults are small; a run over the limit waits in the queue.
+ */
+export function getParallelLimits(): { demo: number; ollama: number; codex: number; claude: number } {
+  const limit = (name: string, fallback: number) => {
+    const configured = process.env[name];
+    if (configured === undefined) return fallback;
+    const value = Number(configured);
+    if (!/^\d{1,2}$/.test(configured) || value < 1 || value > 16) throw new Error(`${name} must be between 1 and 16`);
+    return value;
+  };
+  return {
+    demo: 4,
+    ollama: limit('AICC_OLLAMA_PARALLEL', 1),
+    codex: limit('AICC_CODEX_PARALLEL', 2),
+    claude: limit('AICC_CLAUDE_PARALLEL', 2),
+  };
+}

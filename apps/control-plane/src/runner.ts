@@ -20,6 +20,8 @@ export interface RunnerOptions {
   claudeBudgetUsd: number;
   /** Upper bound for one run, per provider. */
   maximumRunMs: Record<ProviderId, number>;
+  /** Runs at the same time, per provider. */
+  parallel: Record<ProviderId, number>;
 }
 
 function isWorkerOutput(value: unknown): value is WorkerOutput {
@@ -39,36 +41,47 @@ function isWorkerOutput(value: unknown): value is WorkerOutput {
 }
 
 export function startRunner(app: FastifyInstance, store: ReturnType<typeof createRunStore>, options: RunnerOptions): void {
-  let active: {
-    child: ChildProcess; runId: string; token: string; deadline: number; provider: ProviderId; cancelSentAt?: number;
-  } | undefined;
+  interface Active { child: ChildProcess; runId: string; token: string; deadline: number; provider: ProviderId; cancelSentAt?: number }
+  const active = new Map<string, Active>();
   let timer: ReturnType<typeof setInterval> | undefined;
   let stopping = false;
+
+  function watch(run: Active, now: number): void {
+    if (run.cancelSentAt === undefined && store.cancelRequested(run.runId)) {
+      run.cancelSentAt = now;
+      run.child.send({ kind: 'cancel' }, () => undefined);
+    }
+    if (run.cancelSentAt !== undefined && now - run.cancelSentAt >= cancelGraceMs) {
+      store.complete(run.runId, run.token, 'interrupted', 'Agent nie potwierdził anulowania. AICC zatrzymało proces, stan tury jest nieznany.', now);
+      run.child.kill();
+    } else if (now >= run.deadline) {
+      const detail = run.provider === 'demo' ? '' : ' Połączenie z providerem przerwano, stan inferencji jest nieznany.';
+      store.complete(run.runId, run.token, 'interrupted', `Przekroczono czas wykonania.${detail}`, now);
+      run.child.kill();
+    } else if (!store.renew(run.runId, run.token, now, leaseMs)) {
+      store.complete(run.runId, run.token, 'interrupted', 'Utracono dzierżawę workera.', now);
+      run.child.kill();
+    }
+  }
+
+  /** Agents with a free slot under their parallel limit. */
+  function freeProviders(): ProviderId[] {
+    const busy = (provider: ProviderId) => [...active.values()].filter((run) => run.provider === provider).length;
+    return (Object.keys(options.parallel) as ProviderId[]).filter((provider) => busy(provider) < options.parallel[provider]);
+  }
 
   function tick(): void {
     if (stopping) return;
     const now = Date.now();
-    if (active) {
-      if (active.cancelSentAt === undefined && store.cancelRequested(active.runId)) {
-        active.cancelSentAt = now;
-        active.child.send({ kind: 'cancel' }, () => undefined);
-      }
-      if (active.cancelSentAt !== undefined && now - active.cancelSentAt >= cancelGraceMs) {
-        store.complete(active.runId, active.token, 'interrupted', 'Agent nie potwierdził anulowania. AICC zatrzymało proces, stan tury jest nieznany.', now);
-        active.child.kill();
-      } else if (now >= active.deadline) {
-        const detail = active.provider === 'demo' ? '' : ' Połączenie z providerem przerwano, stan inferencji jest nieznany.';
-        store.complete(active.runId, active.token, 'interrupted', `Przekroczono czas wykonania.${detail}`, now);
-        active.child.kill();
-      } else if (!store.renew(active.runId, active.token, now, leaseMs)) {
-        store.complete(active.runId, active.token, 'interrupted', 'Utracono dzierżawę workera.', now);
-        active.child.kill();
-      }
-      return;
+    for (const run of active.values()) watch(run, now);
+    for (let providers = freeProviders(); providers.length > 0; providers = freeProviders()) {
+      const claim = store.claim(now, leaseMs, providers);
+      if (!claim) return;
+      launch(claim, now);
     }
+  }
 
-    const claim = store.claim(now, leaseMs);
-    if (!claim) return;
+  function launch(claim: NonNullable<ReturnType<typeof store.claim>>, now: number): void {
     let executable: string | null = null;
     if (claim.provider === 'codex' || claim.provider === 'claude') {
       const name = claim.provider === 'codex' ? 'Codex' : 'Claude Code';
@@ -91,10 +104,11 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
       store.complete(claim.runId, claim.token, 'failed', 'Worker nie uruchomił się.', Date.now());
       return;
     }
-    active = { ...claim, child, deadline: now + options.maximumRunMs[claim.provider] };
+    const run: Active = { child, runId: claim.runId, token: claim.token, provider: claim.provider, deadline: now + options.maximumRunMs[claim.provider] };
+    active.set(claim.runId, run);
 
     child.on('message', (message) => {
-      if (stopping || active?.child !== child || !isWorkerOutput(message)) return;
+      if (stopping || active.get(claim.runId)?.child !== child || !isWorkerOutput(message)) return;
       const at = Date.now();
       switch (message.kind) {
         case 'log':
@@ -122,7 +136,7 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
         const status = claim.provider === 'demo' ? 'failed' : 'interrupted';
         store.complete(claim.runId, claim.token, status, 'Worker zakończył proces bez wyniku.', Date.now());
       }
-      if (active?.child === child) active = undefined;
+      if (active.get(claim.runId)?.child === child) active.delete(claim.runId);
     });
     const input: WorkerInput = {
       provider: claim.provider,
@@ -150,9 +164,9 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
   app.addHook('preClose', async () => {
     stopping = true;
     clearInterval(timer);
-    if (active) {
-      store.complete(active.runId, active.token, 'interrupted', 'Control plane został zatrzymany.', Date.now());
-      active.child.kill();
+    for (const run of active.values()) {
+      store.complete(run.runId, run.token, 'interrupted', 'Control plane został zatrzymany.', Date.now());
+      run.child.kill();
     }
   });
 }
