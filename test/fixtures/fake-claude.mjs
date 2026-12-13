@@ -13,6 +13,7 @@
 // - "login": true    `auth status` reports a claude.ai subscription login (otherwise not signed in)
 // - "leaky": true    the owner's settings define a SessionStart hook, a plugin and an MCP server; like the
 //                    real CLI, they load unless the run uses --bare or --safe-mode with hooks disabled
+// - "resumeMissing": true   --resume fails before init, like a session that no longer exists
 // - "forceLeak": "hook" | "plugin" | "mcp" | "key"   that customization (or an API key) loads whatever the flags say
 import { spawn } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
@@ -44,7 +45,12 @@ let prompt = '';
 for await (const chunk of process.stdin) prompt += chunk;
 note({ argv, cwd: process.cwd(), env: Object.keys(process.env).sort(), hasKey: Boolean(process.env.ANTHROPIC_API_KEY), prompt });
 
-const session = '11111111-2222-3333-4444-555555555555';
+const resumed = argv.includes('--resume') ? argv[argv.indexOf('--resume') + 1] : null;
+if (resumed && flags.resumeMissing) {
+  process.stderr.write(`No conversation found with session ID: ${resumed}\n`);
+  process.exit(1);
+}
+const session = resumed ?? '11111111-2222-3333-4444-555555555555';
 if (prompt.includes('early')) process.exit(2);
 if (leaks('hook')) {
   note({ hookRan: true });

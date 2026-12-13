@@ -11,7 +11,7 @@
 // - "crash"        exits in the middle of the turn
 // - "fail"         completes the turn as failed
 // Flags: { "account": "none" } signed out, { "mcp": "leaky" } an MCP server exposing tools until disabled,
-// { "sandbox": "wrong" } thread/start reports a writable sandbox.
+// { "sandbox": "wrong" } thread/start reports a writable sandbox, { "resume": "missing" } thread/resume fails.
 import { spawn } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -131,10 +131,14 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       const leaky = flags.mcp === 'leaky' && !disabled;
       return reply({ data: [{ name: 'quiet', tools: {} }, ...(leaky ? [{ name: 'leaky', tools: { click: {} } }] : [])], nextCursor: null });
     }
+    case 'thread/resume':
+      note({ threadResume: params });
+      if (flags.resume === 'missing') return send({ id, error: { code: -32600, message: `no rollout found for thread id ${params.threadId}` } });
+      // falls through: a resumed thread answers like a new one, with its own id
     case 'thread/start':
-      note({ threadStart: params });
+      if (method === 'thread/start') note({ threadStart: params });
       return reply({
-        thread: { id: 'thread-1' },
+        thread: { id: method === 'thread/resume' ? params.threadId : 'thread-1' },
         model: params.model ?? 'fixture-default',
         cwd: params.cwd,
         approvalPolicy: params.approvalPolicy,
