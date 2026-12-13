@@ -24,8 +24,28 @@ function valid(input: unknown): input is WorkerInput {
     return (message.role === 'user' || message.role === 'assistant') && typeof message.text === 'string';
   });
   return typeof value.prompt === 'string' && history && ['demo', 'ollama', 'codex', 'claude'].includes(String(value.provider)) &&
-    optional('model') && optional('host') && optional('executable') && optional('cwd') &&
+    optional('model') && optional('host') && optional('executable') && optional('cwd') && (value.resume === undefined || optional('resume')) &&
     (value.budgetUsd === null || (typeof value.budgetUsd === 'number' && value.budgetUsd > 0));
+}
+
+type Turn = (prompt: string, resume: string | null, emit: (output: WorkerOutput) => void) => Promise<void>;
+
+/**
+ * Continues the agent's own session with the prompt alone. A resume that fails before the agent reports
+ * a session never started a turn, so it is safe to start over once, fresh, with the chat history.
+ */
+async function withResume(input: WorkerInput, emit: (output: WorkerOutput) => void, turn: Turn): Promise<void> {
+  if (!input.resume) return turn(chatPrompt(input.history, input.prompt), null, emit);
+  let started = false;
+  let refused: string | undefined;
+  await turn(input.prompt, input.resume, (output) => {
+    if (output.kind === 'session') started = true;
+    if (output.kind === 'failed' && !started) refused = output.message;
+    else emit(output);
+  });
+  if (refused === undefined || controller.signal.aborted) return;
+  emit({ kind: 'log', message: `Nie udało się wznowić sesji agenta (${refused}). AICC zaczyna nową sesję z historią rozmowy.` });
+  await turn(chatPrompt(input.history, input.prompt), null, emit);
 }
 
 async function run(input: WorkerInput): Promise<void> {
@@ -45,13 +65,15 @@ async function run(input: WorkerInput): Promise<void> {
       await send({ kind: 'failed', message: 'Brak pliku Claude Code, katalogu projektu lub limitu kosztu.' });
       return;
     }
-    await runClaudeTurn({ executable: input.executable, cwd: input.cwd, model: input.model, prompt: chatPrompt(input.history, input.prompt), budgetUsd: input.budgetUsd }, emit, controller.signal);
+    const { executable, cwd, budgetUsd } = input;
+    await withResume(input, emit, (prompt, resume, out) => runClaudeTurn({ executable, cwd, model: input.model, prompt, budgetUsd, resume }, out, controller.signal));
   } else if (input.provider === 'codex') {
     if (!input.executable || !input.cwd) {
       await send({ kind: 'failed', message: 'Brak pliku Codex lub katalogu projektu.' });
       return;
     }
-    await runCodexTurn({ executable: input.executable, cwd: input.cwd, model: input.model, prompt: chatPrompt(input.history, input.prompt) }, emit, controller.signal);
+    const { executable, cwd } = input;
+    await withResume(input, emit, (prompt, resume, out) => runCodexTurn({ executable, cwd, model: input.model, prompt, resume }, out, controller.signal));
   } else {
     if (!input.model || !input.host) {
       await send({ kind: 'failed', message: 'Brak modelu lub adresu Ollama.' });

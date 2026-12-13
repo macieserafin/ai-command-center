@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const APPLICATION_ID = 0x41494343;
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 function pragmaInteger(db: DatabaseSync, pragma: 'application_id' | 'user_version'): number {
   return Number(db.prepare(`PRAGMA ${pragma}`).get()?.[pragma]);
@@ -166,6 +166,12 @@ function migrate(db: DatabaseSync): void {
         ALTER TABLE runs ADD COLUMN conversation_id TEXT REFERENCES conversations(id);
         CREATE INDEX runs_by_conversation ON runs (conversation_id, created_at);
         PRAGMA user_version = 7;
+      `);
+    }
+    if (databaseVersion(db) === 7) {
+      db.exec(`
+        ALTER TABLE runs ADD COLUMN provider_session TEXT;
+        PRAGMA user_version = 8;
       `);
     }
     if (db.prepare('PRAGMA foreign_key_check').all().length > 0) throw new Error('AICC database has broken references');

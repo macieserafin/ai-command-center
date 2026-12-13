@@ -204,3 +204,77 @@ test('settings report the configuration without secrets', { timeout: 15000 }, as
   assert.equal(settings.body.codexPath, null);
   assert.equal(JSON.stringify(settings.body).includes('sk-ant'), false);
 });
+
+const fakeCodex = fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.url));
+
+async function withHome(context, name, value) {
+  const previous = process.env[name];
+  process.env[name] = value;
+  context.after(() => {
+    if (previous === undefined) delete process.env[name];
+    else process.env[name] = previous;
+  });
+}
+
+test('the same agent resumes its own session; another agent or a lost session falls back to the history', { timeout: 40000 }, async (context) => {
+  const ollama = await startFakeOllama();
+  context.after(() => ollama.close());
+  const { call, workspace, directory } = await start(context, {
+    ollamaHost: ollama.host, claudeExecutable: fakeClaude, codexExecutable: fakeCodex, claudeBudgetUsd: 0.5,
+  });
+  const claudeHome = join(directory, 'claude-home');
+  const codexHome = join(directory, 'codex-home');
+  await mkdir(claudeHome);
+  await mkdir(codexHome);
+  await writeFile(join(claudeHome, 'flags.json'), '{}');
+  await withHome(context, 'CLAUDE_CONFIG_DIR', claudeHome);
+  await withHome(context, 'ANTHROPIC_API_KEY', 'sk-ant-resume-fixture');
+  await withHome(context, 'CODEX_HOME', codexHome);
+  const observed = async (home) => (await readFile(join(home, 'state.jsonl'), 'utf8').catch(() => ''))
+    .split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const claudeRuns = async () => (await observed(claudeHome)).filter((entry) => entry.argv);
+
+  const chat = (await call(CONVERSATIONS_PATH, { method: 'POST', body: JSON.stringify({ workspaceId: workspace.id }) })).body;
+  let key = 0;
+  const send = async (prompt, provider, model) => {
+    const posted = await call(RUNS_PATH, {
+      method: 'POST', headers: { 'idempotency-key': `r${key += 1}` },
+      body: JSON.stringify({ workspaceId: workspace.id, conversationId: chat.id, prompt, provider, model }),
+    });
+    assert.equal(posted.status, 202, `${provider}: ${prompt}`);
+    const detail = await settle(call, chat.id);
+    assert.equal(detail.messages.at(-1).run.status, 'succeeded', `${provider}: ${prompt}`);
+    return detail;
+  };
+
+  await send('Pierwsze', 'claude', 'sonnet');
+  assert.equal((await claudeRuns()).at(-1).argv.includes('--resume'), false);
+  await send('Drugie', 'claude', 'sonnet');
+  let last = (await claudeRuns()).at(-1);
+  assert.equal(last.argv[last.argv.indexOf('--resume') + 1], '11111111-2222-3333-4444-555555555555', 'Claude continues its session');
+  assert.equal(last.prompt, 'Drugie', 'a resumed session gets the new message alone');
+
+  await send('Trzecie', 'ollama', 'demo-model:latest');
+  await send('Czwarte', 'claude', 'sonnet');
+  last = (await claudeRuns()).at(-1);
+  assert.equal(last.argv.includes('--resume'), false, 'after another agent the session is not resumed');
+  assert.match(last.prompt, /### Ollama · demo-model:latest\nEcho: Trzecie\./);
+
+  await writeFile(join(claudeHome, 'flags.json'), JSON.stringify({ resumeMissing: true }));
+  const fallback = await send('Piąte', 'claude', 'sonnet');
+  const [refused, fresh] = (await claudeRuns()).slice(-2);
+  assert.ok(refused.argv.includes('--resume'));
+  assert.equal(fresh.argv.includes('--resume'), false);
+  assert.match(fresh.prompt, /### Nowa wiadomość użytkownika\nPiąte$/);
+  assert.equal(fallback.messages.at(-1).reply, 'Sprawdzam plik.\n\nREADME opisuje projekt.');
+
+  await send('Codex raz', 'codex');
+  await send('Codex dwa', 'codex');
+  const codex = await observed(codexHome);
+  assert.deepEqual(codex.filter((entry) => entry.threadResume).map((entry) => entry.threadResume.threadId), ['thread-1'], 'Codex resumes its thread');
+  assert.equal(codex.filter((entry) => entry.threadResume)[0].threadResume.sandbox, 'read-only', 'with the same read-only profile');
+
+  await writeFile(join(codexHome, 'flags.json'), JSON.stringify({ resume: 'missing' }));
+  await send('Codex trzy', 'codex');
+  assert.equal((await observed(codexHome)).filter((entry) => entry.threadStart).length, 2, 'a lost thread starts over with the history');
+});

@@ -45,6 +45,7 @@ export function isFinishedRun(status: RunStatus): status is FinishedRunStatus {
 export const PROVIDER_IDS = ['demo', 'ollama', 'codex', 'claude'] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 export const MODEL_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$';
+export const SESSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
 
 /** Usage reported by the provider. A null field means the provider did not report it (unknown, not zero). */
 export const USAGE_SOURCES = ['ollama', 'codex', 'claude'] as const;
@@ -177,6 +178,12 @@ export interface WorkerInput {
   prompt: string;
   /** Earlier messages of the chat, oldest first; empty for a standalone task. */
   history: HistoryMessage[];
+  /**
+   * The agent's own session to continue (Claude Code session, Codex thread) when the previous message of
+   * the chat went to the same agent and succeeded. The agent then gets the prompt alone; `history` is the
+   * fallback when the session cannot be resumed.
+   */
+  resume: string | null;
   model: string | null;
   /** Ollama origin (loopback). */
   host: string | null;
@@ -192,6 +199,8 @@ export type WorkerOutput =
   | { kind: 'log' | 'output'; message: string }
   | { kind: 'usage'; usage: RunUsage }
   | { kind: 'result'; message: string }
+  /** The agent's session for this run, kept so the next chat message can resume it. */
+  | { kind: 'session'; id: string }
   /** failed: the provider certainly did not complete the work. interrupted: the outcome is uncertain. */
   | { kind: 'failed' | 'interrupted'; message: string };
 
