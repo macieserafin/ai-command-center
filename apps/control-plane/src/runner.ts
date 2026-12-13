@@ -60,30 +60,39 @@ function stopWorker(child: ChildProcess): void {
 }
 
 export function startRunner(app: FastifyInstance, store: ReturnType<typeof createRunStore>, options: RunnerOptions): void {
-  interface Active { child: ChildProcess; runId: string; token: string; deadline: number; provider: ProviderId; cancelSentAt?: number }
+  interface Active {
+    child: ChildProcess; runId: string; token: string; deadline: number; provider: ProviderId; cancelSentAt?: number;
+    /** Set once AICC has recorded the end and stopped the worker; it is only waited for after that. */
+    stopped?: boolean;
+  }
   const active = new Map<string, Active>();
   let timer: ReturnType<typeof setInterval> | undefined;
   let stopping = false;
 
+  /** Records how the run ended and stops its worker, once: a second SIGTERM would kill it mid-cleanup. */
+  function end(run: Active, message: string, now: number): void {
+    run.stopped = true;
+    store.complete(run.runId, run.token, 'interrupted', message, now);
+    stopWorker(run.child);
+  }
+
   function watch(run: Active, now: number): void {
+    if (run.stopped) return;
     if (run.cancelSentAt === undefined && store.cancelRequested(run.runId)) {
       run.cancelSentAt = now;
       run.child.send({ kind: 'cancel' }, () => undefined);
     }
     if (run.cancelSentAt !== undefined && now - run.cancelSentAt >= cancelGraceMs) {
-      store.complete(run.runId, run.token, 'interrupted', 'Agent nie potwierdził anulowania. AICC zatrzymało proces, stan tury jest nieznany.', now);
-      stopWorker(run.child);
+      end(run, 'Agent nie potwierdził anulowania. AICC zatrzymało proces, stan tury jest nieznany.', now);
     } else if (now >= run.deadline) {
       const detail = run.provider === 'demo' ? '' : ' Połączenie z providerem przerwano, stan inferencji jest nieznany.';
-      store.complete(run.runId, run.token, 'interrupted', `Przekroczono czas wykonania.${detail}`, now);
-      stopWorker(run.child);
+      end(run, `Przekroczono czas wykonania.${detail}`, now);
     } else if (!store.renew(run.runId, run.token, now, leaseMs)) {
-      store.complete(run.runId, run.token, 'interrupted', 'Utracono dzierżawę workera.', now);
-      stopWorker(run.child);
+      end(run, 'Utracono dzierżawę workera.', now);
     }
   }
 
-  /** Agents with a free slot under their parallel limit. */
+  /** Agents with a free slot under their parallel limit. A stopped worker holds its slot until it exits. */
   function freeProviders(): ProviderId[] {
     const busy = (provider: ProviderId) => [...active.values()].filter((run) => run.provider === provider).length;
     return (Object.keys(options.parallel) as ProviderId[]).filter((provider) => busy(provider) < options.parallel[provider]);
@@ -184,8 +193,8 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
     stopping = true;
     clearInterval(timer);
     for (const run of active.values()) {
-      store.complete(run.runId, run.token, 'interrupted', 'Control plane został zatrzymany.', Date.now());
-      stopWorker(run.child);
+      if (run.stopped) continue;
+      end(run, 'Control plane został zatrzymany.', Date.now());
     }
   });
 }
