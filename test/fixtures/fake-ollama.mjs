@@ -26,6 +26,7 @@ export function startFakeOllama(port = 0) {
       const { model, messages } = JSON.parse(body);
       if (!models.includes(model)) return json(response, 404, { error: `model "${model}" not found, try pulling it first` });
       state.chats += 1;
+      state.lastMessages = messages;
       const prompt = messages.at(-1)?.content ?? '';
       response.writeHead(200, { 'content-type': 'application/x-ndjson' });
       response.on('close', () => { if (!response.writableFinished) state.closedStreams += 1; });

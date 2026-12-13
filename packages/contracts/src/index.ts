@@ -143,9 +143,21 @@ export interface ProviderStatus {
   checkedAt: string;
 }
 
+/** An earlier message of the chat, as the next agent sees it. */
+export interface HistoryMessage {
+  role: 'user' | 'assistant';
+  text: string;
+  /** Who answered, e.g. "Claude Code · sonnet". Assistant messages only. */
+  agent?: string;
+  /** How that answer ended when it did not succeed. Assistant messages only. */
+  status?: 'failed' | 'interrupted';
+}
+
 export interface WorkerInput {
   provider: ProviderId;
   prompt: string;
+  /** Earlier messages of the chat, oldest first; empty for a standalone task. */
+  history: HistoryMessage[];
   model: string | null;
   /** Ollama origin (loopback). */
   host: string | null;
