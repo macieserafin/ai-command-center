@@ -193,6 +193,8 @@ interface TurnInput {
   cwd: string;
   model: string | null;
   prompt: string;
+  /** A Codex thread of this chat to continue with `thread/resume`, under the same profile. */
+  resume?: string | null;
 }
 
 /**
@@ -232,15 +234,12 @@ export async function runCodexTurn(input: TurnInput, emit: (output: WorkerOutput
   try {
     let thread: Record<string, JsonValue>;
     try {
-      thread = record(await server.rpc.request('thread/start', {
-        cwd: input.cwd,
-        model: input.model,
-        approvalPolicy: 'never',
-        sandbox: 'read-only',
-        serviceName: 'aicc',
-      }));
+      const profile = { cwd: input.cwd, model: input.model, approvalPolicy: 'never', sandbox: 'read-only' };
+      thread = record(input.resume
+        ? await server.rpc.request('thread/resume', { threadId: input.resume, ...profile })
+        : await server.rpc.request('thread/start', { ...profile, serviceName: 'aicc' }));
     } catch (error) {
-      emit({ kind: 'failed', message: `Codex odrzucił wątek: ${describe(error)} Tura nie została rozpoczęta.` });
+      emit({ kind: 'failed', message: `Codex odrzucił ${input.resume ? 'wznowienie wątku' : 'wątek'}: ${describe(error)} Tura nie została rozpoczęta.` });
       return;
     }
     const sandbox = record(thread.sandbox);
@@ -249,7 +248,8 @@ export async function runCodexTurn(input: TurnInput, emit: (output: WorkerOutput
       return;
     }
     const threadId = String(record(thread.thread).id);
-    log(`Wątek Codex ${threadId} · model ${text(thread.model) || 'domyślny'} · sandbox tylko do odczytu.`);
+    log(`${input.resume ? 'Wznowiony wątek' : 'Wątek'} Codex ${threadId} · model ${text(thread.model) || 'domyślny'} · sandbox tylko do odczytu.`);
+    emit({ kind: 'session', id: threadId });
 
     let turnId: string | undefined;
     let blocked: string | undefined;

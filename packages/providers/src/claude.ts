@@ -27,7 +27,7 @@ export const CLAUDE_AUTH_NAMES: Record<ClaudeAuth, string> = { subscription: 'Su
  *   hooks are disabled again through `--settings`, and hook events are streamed so that any hook that
  *   still runs stops the run.
  */
-export function claudeArgs(model: string | null, budgetUsd: number, auth: ClaudeAuth = 'api-key'): string[] {
+export function claudeArgs(model: string | null, budgetUsd: number, auth: ClaudeAuth = 'api-key', resume: string | null = null): string[] {
   const isolation = auth === 'api-key'
     ? ['--bare']
     : ['--safe-mode', '--settings', JSON.stringify({ disableAllHooks: true }), '--disable-slash-commands', '--include-hook-events'];
@@ -36,6 +36,7 @@ export function claudeArgs(model: string | null, budgetUsd: number, auth: Claude
     '--tools', CLAUDE_TOOLS.join(','), '--disallowedTools', 'mcp__*', '--strict-mcp-config',
     '--permission-mode', 'dontAsk', '--max-budget-usd', String(budgetUsd),
     ...(model ? ['--model', model] : []),
+    ...(resume ? ['--resume', resume] : []),
   ];
 }
 
@@ -219,6 +220,8 @@ interface TurnInput {
   model: string | null;
   prompt: string;
   budgetUsd: number;
+  /** A Claude Code session of this chat to continue (`--resume`), under the same profile. */
+  resume?: string | null;
 }
 
 /**
@@ -241,7 +244,7 @@ export async function runClaudeTurn(input: TurnInput, emit: (output: WorkerOutpu
     ? 'Tryb: Subskrypcja Claude. Run zużywa limit subskrypcji, koszt jest wartością referencyjną.'
     : 'Tryb: Klucz API. Run jest rozliczany z klucza API.' });
   const [file, prefix] = command(input.executable);
-  const child = spawn(file, [...prefix, ...claudeArgs(input.model, input.budgetUsd, auth)], {
+  const child = spawn(file, [...prefix, ...claudeArgs(input.model, input.budgetUsd, auth, input.resume ?? null)], {
     cwd: input.cwd,
     env: claudeProcessEnvironment(auth),
     stdio: ['pipe', 'pipe', 'ignore'],
@@ -306,7 +309,8 @@ export async function runClaudeTurn(input: TurnInput, emit: (output: WorkerOutpu
         emit({ kind: 'failed', message: `Claude Code nie potwierdził profilu P1 (${problems.join('; ')}). Tura nie została rozpoczęta.` });
         return;
       }
-      log(`Sesja Claude Code ${short(message.session_id, 80) || 'bez identyfikatora'} · model ${short(message.model, 80) || 'domyślny'} · narzędzia ${CLAUDE_TOOLS.join(', ')}.`);
+      if (typeof message.session_id === 'string' && message.session_id) emit({ kind: 'session', id: message.session_id });
+      log(`${input.resume ? 'Wznowiona sesja' : 'Sesja'} Claude Code ${short(message.session_id, 80) || 'bez identyfikatora'} · model ${short(message.model, 80) || 'domyślny'} · narzędzia ${CLAUDE_TOOLS.join(', ')}.`);
     } else if (message.type === 'system' && message.subtype === 'permission_denied') {
       log(`Claude Code odmówił narzędzia poza profilem: ${short(message.tool_name ?? message.message, 160) || 'brak opisu'}.`);
     } else if (message.type === 'stream_event') {

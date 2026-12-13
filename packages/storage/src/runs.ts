@@ -158,14 +158,19 @@ export function createRunStore(db: DatabaseSync) {
         const provider = row.provider as ProviderId;
         event(runId, 'running', provider === 'demo' ? 'Worker odebrał zadanie testowe.' : 'Worker odebrał zadanie.', now);
         const earlier = row.conversation_id === null ? [] : db.prepare(`
-          SELECT runs.prompt, runs.provider, runs.model, runs.status,
+          SELECT runs.prompt, runs.provider, runs.model, runs.status, runs.provider_session,
             (SELECT group_concat(message, '' ORDER BY id) FROM run_events WHERE run_id = runs.id AND kind = 'output') AS reply
           FROM runs WHERE conversation_id = ? AND id != ? AND (created_at < ? OR (created_at = ? AND id < ?))
           ORDER BY created_at, id
         `).all(row.conversation_id, runId, row.created_at, row.created_at, runId);
+        // The agent's own session continues only right after its own successful answer in this chat.
+        const previous = earlier.at(-1);
+        const resume = previous && previous.provider === provider && previous.status === 'succeeded'
+          && typeof previous.provider_session === 'string' && (provider === 'claude' || provider === 'codex')
+          ? previous.provider_session : null;
         return {
           runId, token, prompt: String(row.prompt), provider, model: row.model === null ? null : String(row.model),
-          directory: String(row.directory), history: historyFrom(earlier),
+          directory: String(row.directory), history: historyFrom(earlier), resume,
         };
       });
     },
@@ -179,6 +184,14 @@ export function createRunStore(db: DatabaseSync) {
       return transaction(() => {
         if (!jobOwned.get(runId, token, now)) return false;
         event(runId, kind, message, now);
+        return true;
+      });
+    },
+
+    recordSession(runId: string, token: string, session: string, now: number): boolean {
+      return transaction(() => {
+        if (!jobOwned.get(runId, token, now)) return false;
+        db.prepare('UPDATE runs SET provider_session = ? WHERE id = ?').run(session, runId);
         return true;
       });
     },

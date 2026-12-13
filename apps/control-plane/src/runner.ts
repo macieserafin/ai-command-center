@@ -1,4 +1,4 @@
-import { RUN_BILLING, USAGE_SOURCES } from '@aicc/contracts';
+import { RUN_BILLING, SESSION_PATTERN, USAGE_SOURCES } from '@aicc/contracts';
 import type { ProviderId, WorkerInput, WorkerOutput } from '@aicc/contracts';
 import { claudeEnvironment, codexEnvironment } from '@aicc/providers';
 import type { createRunStore } from '@aicc/storage';
@@ -31,6 +31,7 @@ function isWorkerOutput(value: unknown): value is WorkerOutput {
     const billing = usage?.billing === null || (RUN_BILLING as readonly unknown[]).includes(usage?.billing);
     return (USAGE_SOURCES as readonly unknown[]).includes(usage?.source) && field('inputTokens') && field('outputTokens') && field('inferenceMs') && estimate && billing;
   }
+  if (output.kind === 'session') return typeof output.id === 'string' && SESSION_PATTERN.test(output.id);
   return ['log', 'output', 'result', 'failed', 'interrupted'].includes(String(output.kind)) &&
     typeof output.message === 'string' && output.message.length <= maximumMessage;
 }
@@ -92,6 +93,9 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
         case 'usage':
           store.recordUsage(claim.runId, claim.token, message.usage, at);
           break;
+        case 'session':
+          store.recordSession(claim.runId, claim.token, message.id, at);
+          break;
         case 'result':
           store.complete(claim.runId, claim.token, 'succeeded', message.message, at);
           break;
@@ -113,6 +117,7 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
       provider: claim.provider,
       prompt: claim.prompt,
       history: claim.history,
+      resume: claim.resume,
       model: claim.model,
       host: claim.provider === 'ollama' ? options.ollamaHost : null,
       executable,
