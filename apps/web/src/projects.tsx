@@ -103,7 +103,7 @@ async function loadSummaries(): Promise<ProjectSummary[]> {
 }
 
 /** Start page: projects at a glance and which agents are ready. */
-export function Home() {
+export function Home({ children }: { children?: ReactNode }) {
   const { resource, reload } = useResource(loadSummaries, 'home', (projects) =>
     projects.some((project) => project.runs?.some((run) => isActive(run.status))) ? pollMs : null);
   useChanges(reload);
@@ -115,11 +115,13 @@ export function Home() {
   return (
     <>
       <div className="hero">
+        <p className="hero-title">Nad czym dziś pracujemy?</p>
         <p className="muted">
           {providers.resource.state !== 'ready' ? 'Sprawdzanie agentów…'
             : ready.length > 0 ? `Gotowi agenci: ${ready.join(', ')}` : <>Żaden agent nie jest podłączony. <a href="#/ustawienia">Jak podłączyć</a></>}
         </p>
       </div>
+      {children}
       <section aria-labelledby="projects-heading" className="stack">
         <div className="card-head">
           <h2 id="projects-heading">Projekty</h2>

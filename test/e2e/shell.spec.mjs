@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -171,6 +171,49 @@ test('Claude Code runs on the subscription the owner signed in to, with the cost
   } finally {
     await rm(flags, { force: true });
   }
+});
+
+test('a chat starts on the start page and keeps the conversation when the agent changes', async ({ page }) => {
+  await page.goto('/');
+  const start = page.getByRole('region', { name: 'Nowy czat' });
+  await start.getByLabel('Agent', { exact: true }).selectOption('claude');
+  await expect(start.getByLabel('Model', { exact: true })).toBeEnabled();
+  await start.getByLabel('Pierwsza wiadomość').fill('Opisz projekt');
+  await start.getByLabel('Pierwsza wiadomość').press('Enter');
+
+  await expect(page).toHaveURL(/#\/czaty\//);
+  await expect(page.getByRole('heading', { level: 1, name: 'Opisz projekt' })).toBeVisible();
+  const thread = page.getByRole('list', { name: 'Wiadomości' });
+  await expect(thread.getByRole('article', { name: 'Odpowiedź: Claude Code' })).toContainText('README opisuje projekt.');
+  await expect(page.getByRole('list', { name: 'Czaty projektu Projekt E2E' }).getByRole('link', { name: 'Opisz projekt' })).toBeVisible();
+
+  await page.getByLabel('Agent', { exact: true }).selectOption('ollama');
+  await expect(page.getByRole('note')).toContainText('Następną odpowiedź da Ollama. Dostanie całą dotychczasową rozmowę.');
+  await page.getByLabel('Wiadomość', { exact: true }).fill('Streść');
+  await page.getByLabel('Wiadomość', { exact: true }).press('Enter');
+  await expect(thread.getByRole('article', { name: 'Odpowiedź: Ollama' })).toContainText('Echo: Streść.');
+  await expect(thread.getByRole('listitem')).toHaveCount(2);
+
+  // Back to Claude Code: it receives the Ollama answer in the chat history.
+  await page.getByLabel('Agent', { exact: true }).selectOption('claude');
+  await page.getByLabel('Wiadomość', { exact: true }).fill('Co powiedziała Ollama?');
+  await page.getByRole('button', { name: 'Wyślij' }).click();
+  await expect(thread.getByRole('listitem')).toHaveCount(3);
+  await expect(thread.getByRole('article', { name: 'Odpowiedź: Claude Code' })).toHaveCount(2);
+  await expect(thread.getByRole('article', { name: 'Odpowiedź: Claude Code' }).last()).toContainText('README opisuje projekt.');
+  const runs = (await readFile(join(process.env.AICC_E2E_CLAUDE_CONFIG, 'state.jsonl'), 'utf8'))
+    .split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((entry) => entry.argv);
+  expect(runs.at(-1).prompt).toContain('### Ollama · demo-model:latest\nEcho: Streść.');
+
+  await page.getByRole('button', { name: 'Zmień nazwę' }).click();
+  await page.getByLabel('Nazwa czatu').fill('Przegląd README');
+  await page.getByRole('button', { name: 'Zapisz' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Przegląd README' })).toBeVisible();
+
+  await page.getByRole('link', { name: '← Projekt' }).click();
+  await expect(page.getByRole('list', { name: 'Lista czatów' })).toContainText('Przegląd README');
+  await page.getByRole('navigation', { name: 'Widoki projektu' }).getByRole('link', { name: 'Zadania' }).click();
+  await expect(page.getByRole('list', { name: 'Lista czatów' })).toHaveCount(0);
 });
 
 test('start page shows errors with a retry and unknown run states', async ({ page }) => {

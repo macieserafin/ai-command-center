@@ -174,7 +174,7 @@ export function RunDetails({ runId }: { runId: string }) {
       reload();
       notifyChange();
     }
-  }, [stream, reload]);
+  }, [stream, reload]); // reload is stable (useCallback)
 
   if (resource.state === 'loading') return <Loading label="Ładowanie uruchomienia…" />;
   if (resource.state === 'error') return <ErrorNotice message={resource.message} onRetry={reload} />;

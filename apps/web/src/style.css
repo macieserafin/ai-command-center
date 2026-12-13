@@ -240,3 +240,37 @@ dialog form { gap: 0.8rem; }
 .project-head h2 { font-size: 1.15rem; }
 .command { display: inline-flex; align-items: center; gap: 0.15rem; flex-wrap: wrap; }
 .picker-block { display: grid; gap: 0.5rem; }
+
+/* Chat */
+.new-chat-button { border: 1px solid var(--border-strong); background: var(--surface); font-weight: 500; }
+.tree-row { display: flex; align-items: center; gap: 0.1rem; }
+.tree-row .nav-item { flex: 1; }
+.twisty { padding: 0.2rem 0.3rem; font-size: 0.75rem; }
+.hero-title { font-size: 1.6rem; font-weight: 600; letter-spacing: -0.02em; }
+.new-chat { display: grid; gap: 0.6rem; }
+.page-chat { max-width: 48rem; min-height: 100%; grid-template-rows: auto auto 1fr auto; padding-bottom: 0; }
+.chat { display: contents; }
+.chat-head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.rename { display: flex; gap: 0.4rem; align-items: center; }
+.rename input { width: 18rem; max-width: 60vw; }
+.thread { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.6rem; align-content: start; }
+.exchange { display: grid; gap: 0.9rem; }
+.bubble-user {
+  justify-self: end; max-width: 85%; padding: 0.6rem 0.9rem; border-radius: 18px 18px 4px 18px;
+  background: var(--raised); border: 1px solid var(--border);
+}
+.reply { display: grid; gap: 0.45rem; }
+.reply-head { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.typing { animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .typing { animation: none; } }
+.composer-dock { position: sticky; bottom: 0; padding: 0.75rem 0 1.25rem; background: linear-gradient(transparent, var(--bg) 30%); }
+.composer {
+  gap: 0.4rem; padding: 0.6rem 0.7rem; border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
+  background: var(--surface); box-shadow: var(--shadow);
+}
+.composer textarea { border: 0; padding: 0.3rem 0.2rem; resize: none; background: transparent; box-shadow: none; }
+.composer textarea:focus { box-shadow: none; }
+.composer:focus-within { border-color: var(--accent); }
+.composer-bar { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
+.composer-bar .picker-block { flex: 1; min-width: 0; }
