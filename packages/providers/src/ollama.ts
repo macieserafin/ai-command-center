@@ -62,6 +62,7 @@ function usageFrom(part: Record<string, unknown>): RunUsage | null {
     outputTokens: count(part.eval_count),
     inferenceMs: count(part.total_duration) === null ? null : Math.round(Number(part.total_duration) / 1e6),
     estimatedCostUsd: null,
+    billing: null,
   };
   return usage.inputTokens === null && usage.outputTokens === null && usage.inferenceMs === null ? null : usage;
 }

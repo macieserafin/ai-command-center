@@ -102,8 +102,10 @@ function usageFrom(result: Json): RunUsage | null {
     outputTokens: count(usage.output_tokens),
     inferenceMs: count(result.duration_ms),
     estimatedCostUsd: cost,
+    billing: 'api-key',
   };
-  return Object.values(measured).slice(1).every((value) => value === null) ? null : measured;
+  const { source: _source, billing: _billing, ...counters } = measured;
+  return Object.values(counters).every((value) => value === null) ? null : measured;
 }
 
 function toolSummary(input: Json): string {

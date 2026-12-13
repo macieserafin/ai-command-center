@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const APPLICATION_ID = 0x41494343;
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 function pragmaInteger(db: DatabaseSync, pragma: 'application_id' | 'user_version'): number {
   return Number(db.prepare(`PRAGMA ${pragma}`).get()?.[pragma]);
@@ -145,6 +145,12 @@ function migrate(db: DatabaseSync): void {
         DROP TABLE runs;
         ALTER TABLE runs_v5 RENAME TO runs;
         PRAGMA user_version = 5;
+      `);
+    }
+    if (databaseVersion(db) === 5) {
+      db.exec(`
+        ALTER TABLE runs ADD COLUMN usage_billing TEXT CHECK (usage_billing IS NULL OR usage_billing IN ('api-key', 'subscription'));
+        PRAGMA user_version = 6;
       `);
     }
     if (db.prepare('PRAGMA foreign_key_check').all().length > 0) throw new Error('AICC database has broken references');
