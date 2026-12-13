@@ -7,6 +7,7 @@ import { api, ApiError } from './api';
 import { Empty, ErrorNotice, Loading, useResource } from './resource';
 import { isActive, StatusBadge } from './status';
 import { listRuns, pollMs, Tasks } from './tasks';
+import { usePageTitle } from './title';
 
 export function loadWorkspaces() {
   return api<Workspace[]>(WORKSPACES_PATH);
@@ -155,18 +156,16 @@ export type ProjectTab = 'czaty' | 'zadania';
 
 export function ProjectView({ workspaceId, tab, chats }: { workspaceId: string; tab: ProjectTab; chats?: (workspace: Workspace) => ReactNode }) {
   const { resource, reload } = useResource(loadWorkspaces, 'projects');
+  const workspace = resource.state === 'ready' ? resource.data.find((candidate) => candidate.id === workspaceId) : undefined;
+  usePageTitle(workspace?.name ?? null);
   if (resource.state === 'loading') return <Loading label="Ładowanie projektu…" />;
   if (resource.state === 'error') return <ErrorNotice message={resource.message} onRetry={reload} />;
-  const workspace = resource.data.find((candidate) => candidate.id === workspaceId);
   if (!workspace) return <Empty><p>Nie znaleziono projektu.</p><a href="#/">Wróć do startu</a></Empty>;
   const current = chats ? tab : 'zadania';
 
   return (
     <>
-      <div className="project-head">
-        <h2>{workspace.name}</h2>
-        <code className="muted small">{workspace.directory}</code>
-      </div>
+      <p className="project-head"><code className="muted small">{workspace.directory}</code></p>
       <nav className="tabs" aria-label="Widoki projektu">
         {chats && <a href={`#/projekty/${workspace.id}`} aria-current={current === 'czaty' ? 'page' : undefined}>Czaty</a>}
         <a href={`#/projekty/${workspace.id}/zadania`} aria-current={current === 'zadania' ? 'page' : undefined}>Zadania</a>

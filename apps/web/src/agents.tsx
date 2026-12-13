@@ -1,6 +1,6 @@
 import { PROVIDERS_PATH } from '@aicc/contracts';
 import type { ProviderId, ProviderStatus } from '@aicc/contracts';
-import { useEffect, useId } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { api } from './api';
 import type { Resource } from './resource';
 import { useResource } from './resource';
@@ -31,6 +31,36 @@ export function useChanges(reload: () => void): void {
     window.addEventListener('aicc:changed', reload);
     return () => window.removeEventListener('aicc:changed', reload);
   }, [reload]);
+}
+
+/**
+ * The agent and model for the next message or task: the owner's last pick (kept in this browser), else
+ * the first agent that is ready, else the test provider.
+ */
+export function useAgentSelection(providers: Resource<ProviderStatus[]>) {
+  const [picked, setPicked] = useState<ProviderId | null>(() => {
+    const saved = localStorage.getItem('aicc.agent');
+    return AGENT_ORDER.includes(saved as ProviderId) ? saved as ProviderId : null;
+  });
+  const [model, setModel] = useState(() => localStorage.getItem('aicc.model') ?? '');
+  const firstReady = providers.state === 'ready'
+    ? AGENT_ORDER.find((id) => id !== 'demo' && providers.data.some((provider) => provider.id === id && provider.state === 'available'))
+    : undefined;
+  const provider = picked ?? firstReady ?? 'demo';
+  return {
+    provider,
+    model,
+    setProvider: (next: ProviderId) => {
+      setPicked(next);
+      setModel('');
+      localStorage.setItem('aicc.agent', next);
+      localStorage.removeItem('aicc.model');
+    },
+    setModel: (next: string) => {
+      setModel(next);
+      localStorage.setItem('aicc.model', next);
+    },
+  };
 }
 
 export interface AgentChoice {

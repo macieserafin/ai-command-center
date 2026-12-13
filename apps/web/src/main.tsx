@@ -7,6 +7,7 @@ import type { ProjectTab } from './projects';
 import { useResource } from './resource';
 import { Settings } from './settings';
 import { RunDetails } from './tasks';
+import { PageTitle } from './title';
 import './style.css';
 
 type Route =
@@ -132,12 +133,16 @@ function App() {
   const route = useRoute();
   const heading = useRef<HTMLHeadingElement>(null);
   const first = useRef(true);
+  const [custom, setCustom] = useState<string | null>(null);
+  const title = custom ?? titles[route.view];
 
   useEffect(() => {
-    document.title = `${titles[route.view]} · AI Command Center`;
     if (first.current) first.current = false;
     else heading.current?.focus();
   }, [route]);
+  useEffect(() => {
+    document.title = `${title} · AI Command Center`;
+  }, [title]);
 
   return (
     <div className="shell">
@@ -146,9 +151,10 @@ function App() {
         heading.current?.focus();
       }}>Przejdź do treści</a>
       <Sidebar route={route} />
+      <PageTitle.Provider value={setCustom}>
       <main id="content">
         <div className="page">
-          <h1 ref={heading} tabIndex={-1}>{titles[route.view]}</h1>
+          <h1 ref={heading} tabIndex={-1}>{title}</h1>
           {route.view === 'home' && <Home />}
           {route.view === 'project' && <ProjectView key={route.id} workspaceId={route.id} tab={route.tab} />}
           {route.view === 'run' && <RunDetails key={route.id} runId={route.id} />}
@@ -156,6 +162,7 @@ function App() {
           {route.view === 'missing' && <p><a href="#/">Wróć do startu</a></p>}
         </div>
       </main>
+      </PageTitle.Provider>
       <AddProjectDialog />
     </div>
   );

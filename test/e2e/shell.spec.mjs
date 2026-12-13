@@ -15,53 +15,61 @@ test.afterAll(async () => {
   await rm(projectDirectory, { recursive: true, force: true });
 });
 
-test('overview lists providers and shows the empty state', async ({ page }) => {
+test('start page shows ready agents and the empty state; settings show connections', async ({ page }) => {
   await page.goto('/');
-  const providers = page.getByRole('region', { name: 'Providerzy' });
+  await expect(page.getByRole('heading', { level: 1, name: 'Start' })).toBeVisible();
+  await expect(page.getByText('Gotowi agenci: Ollama, Codex, Claude Code')).toBeVisible();
+  await expect(page.getByText('Połączono z lokalnym serwerem')).toBeVisible();
+  await expect(page.getByText('Nie ma jeszcze projektów.', { exact: false })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Ustawienia' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Ustawienia' })).toBeVisible();
+  const providers = page.getByRole('region', { name: 'Połączenia z agentami' });
   await expect(providers.getByRole('listitem', { name: 'Provider testowy' })).toContainText('Demo');
   await expect(providers.getByRole('listitem', { name: 'Ollama' })).toContainText('Dostępny');
   await expect(providers.getByRole('listitem', { name: 'Ollama' })).toContainText('demo-model:latest');
   const codex = providers.getByRole('listitem', { name: 'Codex' });
-  await expect(codex).toContainText('Dostępny');
   await expect(codex).toContainText('Tryb: ChatGPT (plus)');
   await expect(codex).toContainText('Profil: P1 · tylko odczyt');
+  await expect(codex.getByText('Jak podłączyć Codex')).toBeVisible();
   const claude = providers.getByRole('listitem', { name: 'Claude Code' });
-  await expect(claude).toContainText('Dostępny');
   await expect(claude).toContainText('Tryb: Klucz API');
   await expect(claude).toContainText('Limit kosztu runu: 0.5 USD');
+  await claude.getByText('Jak podłączyć Claude Code').click();
+  await expect(claude).toContainText('claude auth login');
+  const config = page.getByRole('region', { name: 'Konfiguracja' });
+  await expect(config).toContainText('0.5 USD (estymacja)');
+  await expect(config).toContainText('AICC_CLAUDE_AUTH');
   await expect(page.getByText('sk-ant-e2e-fixture')).toHaveCount(0);
-  await expect(page.getByRole('heading', { level: 1, name: 'Przegląd' })).toBeVisible();
-  await expect(page.getByText('Połączono z lokalnym serwerem')).toBeVisible();
-  await expect(page.getByText('Nie ma jeszcze projektów.')).toBeVisible();
 });
 
-test('keyboard user registers a project, starts a run and reads its log after refresh', async ({ page }) => {
+test('keyboard user adds a project in the dialog, runs a task and reads its log after refresh', async ({ page }) => {
   await page.goto('/');
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Przejdź do treści' })).toBeFocused();
-  await page.keyboard.press('Tab');
-  await page.keyboard.press('Tab');
-  await expect(page.getByRole('link', { name: 'Projekty' })).toBeFocused();
+  await page.getByRole('button', { name: 'Dodaj projekt' }).first().focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { level: 1, name: 'Projekty' })).toBeFocused();
+  const dialog = page.getByRole('dialog', { name: 'Dodaj projekt' });
+  await expect(dialog).toBeVisible();
 
-  const name = page.getByLabel('Nazwa');
-  const directory = page.getByLabel('Katalog roboczy (ścieżka bezwzględna)');
-  await name.focus();
+  await dialog.getByLabel('Nazwa').focus();
   await page.keyboard.type('Projekt E2E');
   await page.keyboard.press('Tab');
   await page.keyboard.type(join(projectDirectory, 'missing'));
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('alert')).toContainText('istniejącego katalogu');
-  await expect(directory).toHaveAttribute('aria-invalid', 'true');
+  await expect(dialog.getByRole('alert')).toContainText('istniejącego katalogu');
+  await expect(dialog.getByLabel('Katalog roboczy (ścieżka bezwzględna)')).toHaveAttribute('aria-invalid', 'true');
 
-  await directory.fill(projectDirectory);
-  await directory.press('Enter');
-  await expect(page.getByRole('heading', { level: 2, name: 'Projekt E2E' })).toBeVisible();
-  await expect(page.getByText('Ten projekt nie ma jeszcze uruchomień.')).toBeVisible();
+  await dialog.getByLabel('Katalog roboczy (ścieżka bezwzględna)').fill(projectDirectory);
+  await dialog.getByLabel('Katalog roboczy (ścieżka bezwzględna)').press('Enter');
+  await expect(page.getByRole('heading', { level: 1, name: 'Projekt E2E' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Główna nawigacja' }).getByRole('link', { name: 'Projekt E2E' })).toBeVisible();
+  await page.goto(`${page.url().split('#')[0]}${new URL(page.url()).hash}/zadania`);
+  await expect(page.getByText('Ten projekt nie ma jeszcze zadań.')).toBeVisible();
 
+  await page.getByLabel('Agent', { exact: true }).selectOption('demo');
   await expect(page.getByRole('note')).toContainText('Tryb demonstracyjny');
-  await page.getByLabel('Zadanie').focus();
+  await page.getByLabel('Zadanie', { exact: true }).focus();
   await page.keyboard.type('Pokaż demo');
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Uruchom' })).toBeFocused();
@@ -72,23 +80,29 @@ test('keyboard user registers a project, starts a run and reads its log after re
   await expect(events).toHaveCount(4);
   await expect(page.getByText('Run zakończony. Historia jest kompletna.')).toBeVisible();
   await expect(events.last()).toContainText('Zakończony');
+  await expect(page.getByRole('region', { name: 'Odpowiedź modelu' })).toContainText('Symulowana odpowiedź na: Pokaż demo');
 
   await page.reload();
   await expect(events).toHaveCount(4);
   await expect(events.nth(2)).toContainText('Provider testowy odebrał polecenie.');
 
   await page.goto('/');
-  const row = page.getByRole('row', { name: /Projekt E2E/ });
-  await expect(row).toContainText('Zakończony');
+  await expect(page.getByRole('list', { name: 'Lista projektów' }).getByRole('listitem', { name: 'Projekt E2E' })).toContainText('Zakończony');
 });
 
-test('a run on Ollama streams the model answer and reports measured usage', async ({ page }) => {
-  await page.goto('/#/projekty');
-  await page.getByRole('link', { name: 'Projekt E2E' }).click();
-  await page.getByLabel('Provider').selectOption('ollama');
-  await expect(page.getByLabel('Model')).toHaveValue('demo-model:latest');
+async function openTasks(page) {
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'Główna nawigacja' }).getByRole('link', { name: 'Projekt E2E' }).click();
+  await page.getByRole('navigation', { name: 'Widoki projektu' }).getByRole('link', { name: 'Zadania' }).click();
+  await expect(page.getByRole('heading', { name: 'Nowe zadanie' })).toBeVisible();
+}
+
+test('a task on Ollama streams the model answer and reports measured usage', async ({ page }) => {
+  await openTasks(page);
+  await page.getByLabel('Agent', { exact: true }).selectOption('ollama');
+  await expect(page.getByLabel('Model', { exact: true })).toHaveValue('demo-model:latest');
   await expect(page.getByRole('note')).toHaveCount(0);
-  await page.getByLabel('Zadanie').fill('cześć');
+  await page.getByLabel('Zadanie', { exact: true }).fill('cześć');
   await page.getByRole('button', { name: 'Uruchom' }).click();
 
   await expect(page).toHaveURL(/#\/runy\//);
@@ -97,21 +111,19 @@ test('a run on Ollama streams the model answer and reports measured usage', asyn
   await expect(page.getByText('Ollama · demo-model:latest').first()).toBeVisible();
   await expect(page.getByRole('definition').filter({ hasText: /^12$/ })).toBeVisible();
   await expect(page.getByText('42 ms')).toBeVisible();
-  const events = page.getByRole('list', { name: 'Oś zdarzeń' });
-  await expect(events).not.toContainText('Echo');
+  await expect(page.getByRole('list', { name: 'Oś zdarzeń' })).not.toContainText('Echo');
 });
 
-test('a run on Codex works read-only in the project and shows commands and usage', async ({ page }) => {
-  await page.goto('/#/projekty');
-  await page.getByRole('link', { name: 'Projekt E2E' }).click();
-  await page.getByLabel('Provider').selectOption('codex');
-  await expect(page.getByLabel('Model')).toHaveValue('');
+test('a task on Codex works read-only in the project and shows commands and usage', async ({ page }) => {
+  await openTasks(page);
+  await page.getByLabel('Agent', { exact: true }).selectOption('codex');
+  await expect(page.getByLabel('Model', { exact: true })).toHaveValue('');
   await expect(page.getByText('sandboxie tylko do odczytu')).toBeVisible();
-  await page.getByLabel('Zadanie').fill('opisz projekt');
+  await page.getByLabel('Zadanie', { exact: true }).fill('opisz projekt');
   await page.getByRole('button', { name: 'Uruchom' }).click();
 
   await expect(page).toHaveURL(/#\/runy\//);
-  await expect(page.getByRole('region', { name: 'Odpowiedź modelu' })).toContainText('Plik README zawiera opis projektu.');
+  await expect(page.getByRole('region', { name: 'Odpowiedź modelu' })).toContainText('Plik README zawiera opis projektu.', { timeout: 10_000 });
   await expect(page.getByText('Run zakończony. Historia jest kompletna.')).toBeVisible();
   await expect(page.getByText('Codex · model domyślny').first()).toBeVisible();
   await expect(page.getByRole('list', { name: 'Oś zdarzeń' })).toContainText('Komenda w sandboxie: cat README.md');
@@ -119,13 +131,12 @@ test('a run on Codex works read-only in the project and shows commands and usage
   await expect(page.getByText('Codex (pomiar)')).toBeVisible();
 });
 
-test('a run on Claude Code reads the project and shows the cost as an estimate', async ({ page }) => {
-  await page.goto('/#/projekty');
-  await page.getByRole('link', { name: 'Projekt E2E' }).click();
-  await page.getByLabel('Provider').selectOption('claude');
-  await page.getByLabel('Model').selectOption('sonnet');
+test('a task on Claude Code reads the project and shows the cost as an estimate', async ({ page }) => {
+  await openTasks(page);
+  await page.getByLabel('Agent', { exact: true }).selectOption('claude');
+  await page.getByLabel('Model', { exact: true }).selectOption('sonnet');
   await expect(page.getByText('Rozlicza się z klucza API')).toBeVisible();
-  await page.getByLabel('Zadanie').fill('opisz projekt');
+  await page.getByLabel('Zadanie', { exact: true }).fill('opisz projekt');
   await page.getByRole('button', { name: 'Uruchom' }).click();
 
   await expect(page).toHaveURL(/#\/runy\//);
@@ -141,17 +152,16 @@ test('Claude Code runs on the subscription the owner signed in to, with the cost
   const flags = join(process.env.AICC_E2E_CLAUDE_CONFIG, 'flags.json');
   await writeFile(flags, JSON.stringify({ login: true, leaky: true }));
   try {
-    await page.goto('/');
-    const claude = page.getByRole('region', { name: 'Providerzy' }).getByRole('listitem', { name: 'Claude Code' });
+    await page.goto('/#/ustawienia');
+    const claude = page.getByRole('region', { name: 'Połączenia z agentami' }).getByRole('listitem', { name: 'Claude Code' });
     await expect(claude).toContainText('Tryb: Subskrypcja Claude');
     await expect(claude).toContainText('Logujesz się sam w Claude Code, na własny użytek');
     await expect(claude).toContainText('zużywają limit subskrypcji Claude');
 
-    await page.goto('/#/projekty');
-    await page.getByRole('link', { name: 'Projekt E2E' }).click();
-    await page.getByLabel('Provider').selectOption('claude');
+    await openTasks(page);
+    await page.getByLabel('Agent', { exact: true }).selectOption('claude');
     await expect(page.getByText('zużywa jej limit')).toBeVisible();
-    await page.getByLabel('Zadanie').fill('opisz projekt');
+    await page.getByLabel('Zadanie', { exact: true }).fill('opisz projekt');
     await page.getByRole('button', { name: 'Uruchom' }).click();
     await expect(page).toHaveURL(/#\/runy\//);
     await expect(page.getByText('Run zakończony. Historia jest kompletna.')).toBeVisible();
@@ -163,7 +173,7 @@ test('Claude Code runs on the subscription the owner signed in to, with the cost
   }
 });
 
-test('overview shows errors with a retry and unknown run states', async ({ page }) => {
+test('start page shows errors with a retry and unknown run states', async ({ page }) => {
   let failing = true;
   await page.route('**/api/v1/workspaces', (route) => (failing ? route.abort() : route.fallback()));
   await page.goto('/');
@@ -176,14 +186,14 @@ test('overview shows errors with a retry and unknown run states', async ({ page 
     await route.fulfill({ response, json: runs.map((run) => ({ ...run, status: 'mystery' })) });
   });
   await page.getByRole('button', { name: 'Spróbuj ponownie' }).click();
-  await expect(page.getByRole('row', { name: /Projekt E2E/ })).toContainText('Nieznany');
+  await expect(page.getByRole('list', { name: 'Lista projektów' }).getByRole('listitem', { name: 'Projekt E2E' })).toContainText('Nieznany');
 });
 
 test('narrow screen keeps navigation and content within the viewport', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
-  await page.goto('/#/projekty');
+  await page.goto('/');
   await expect(page.getByRole('navigation', { name: 'Główna nawigacja' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Projekt E2E' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Główna nawigacja' }).getByRole('link', { name: 'Projekt E2E' })).toBeVisible();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(0);
 });

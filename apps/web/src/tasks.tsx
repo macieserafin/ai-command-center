@@ -1,8 +1,8 @@
 import { MAXIMUM_PROMPT_LENGTH, RUNS_PATH, runEventsPath, runPath } from '@aicc/contracts';
-import type { ProviderId, Run, RunEvent, Workspace } from '@aicc/contracts';
+import type { Run, RunEvent, Workspace } from '@aicc/contracts';
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
-import { AgentPicker, agentChoice, notifyChange, useChanges, useProviders } from './agents';
+import { AgentPicker, agentChoice, notifyChange, useAgentSelection, useChanges, useProviders } from './agents';
 import { api, openSession } from './api';
 import { ProviderBadge, UsageFacts } from './providers';
 import { Empty, ErrorNotice, Loading, useResource } from './resource';
@@ -21,8 +21,7 @@ export function Tasks({ workspace }: { workspace: Workspace }) {
     (data) => (data.some((run) => isActive(run.status)) ? pollMs : null));
   useChanges(runs.reload);
   const [prompt, setPrompt] = useState('');
-  const [provider, setProvider] = useState<ProviderId>('demo');
-  const [model, setModel] = useState('');
+  const { provider, model, setProvider, setModel } = useAgentSelection(providers.resource);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const promptId = useId();
