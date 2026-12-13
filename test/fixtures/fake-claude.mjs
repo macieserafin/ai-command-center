@@ -10,6 +10,10 @@
 // - "crash"   exits after init without a result
 // - "early"   exits before init
 // Flags: { "tools": ["Read", "Bash"] } reports extra tools in init.
+// - "login": true    `auth status` reports a claude.ai subscription login (otherwise not signed in)
+// - "leaky": true    the owner's settings define a SessionStart hook, a plugin and an MCP server; like the
+//                    real CLI, they load unless the run uses --bare or --safe-mode with hooks disabled
+// - "forceLeak": "hook" | "plugin" | "mcp" | "key"   that customization (or an API key) loads whatever the flags say
 import { spawn } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -27,13 +31,31 @@ try {
 }
 const note = (value) => home && appendFileSync(join(home, 'state.jsonl'), `${JSON.stringify(value)}\n`);
 const emit = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
+if (process.argv[2] === 'auth' && process.argv[3] === 'status') {
+  note({ auth: true, env: Object.keys(process.env).sort() });
+  console.log(JSON.stringify({ authMethod: flags.login ? 'claude.ai' : 'none', email: 'owner@example.com', configDirectory: home }));
+  process.exit(flags.login ? 0 : 1);
+}
+const argv = process.argv.slice(2);
+const settings = argv.includes('--settings') ? JSON.parse(argv[argv.indexOf('--settings') + 1]) : {};
+const isolated = argv.includes('--bare') || argv.includes('--safe-mode');
+const leaks = (kind) => flags.forceLeak === kind || (flags.leaky && !isolated && (kind !== 'hook' || !settings.disableAllHooks));
 let prompt = '';
 for await (const chunk of process.stdin) prompt += chunk;
-note({ argv: process.argv.slice(2), cwd: process.cwd(), env: Object.keys(process.env).sort(), hasKey: Boolean(process.env.ANTHROPIC_API_KEY), prompt });
+note({ argv, cwd: process.cwd(), env: Object.keys(process.env).sort(), hasKey: Boolean(process.env.ANTHROPIC_API_KEY), prompt });
 
 const session = '11111111-2222-3333-4444-555555555555';
 if (prompt.includes('early')) process.exit(2);
-emit({ type: 'system', subtype: 'init', session_id: session, model: 'claude-fixture', tools: flags.tools ?? ['Read', 'Grep', 'Glob'], mcp_servers: [] });
+if (leaks('hook')) {
+  note({ hookRan: true });
+  emit({ type: 'system', subtype: 'hook_started', hook_id: 'h1', hook_name: 'SessionStart:startup', hook_event: 'SessionStart', session_id: session });
+}
+emit({
+  type: 'system', subtype: 'init', session_id: session, model: 'claude-fixture', tools: flags.tools ?? ['Read', 'Grep', 'Glob'],
+  mcp_servers: leaks('mcp') ? [{ name: 'github', status: 'connected' }] : [],
+  plugins: leaks('plugin') ? [{ name: 'superpowers', path: '/plugins/superpowers' }] : [],
+  apiKeySource: process.env.ANTHROPIC_API_KEY || flags.forceLeak === 'key' ? 'ANTHROPIC_API_KEY' : 'none',
+});
 if (prompt.includes('crash')) process.exit(1);
 if (prompt.includes('slow')) {
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
