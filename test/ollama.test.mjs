@@ -28,7 +28,7 @@ test('provider check lists models and explains an unreachable server', async (co
   const status = await checkOllama(fake.host);
   assert.equal(status.state, 'available');
   assert.equal(status.version, '0.0.0-fixture');
-  assert.deepEqual(status.models.map((model) => model.name), ['demo-model:latest', 'no-usage:latest', 'slow:latest', 'broken:latest']);
+  assert.deepEqual(status.models.map((model) => model.name), ['demo-model:latest', 'no-usage:latest', 'slow:latest', 'broken:latest', 'thinker:latest']);
 
   const offline = await checkOllama('http://127.0.0.1:9', 1000);
   assert.equal(offline.state, 'unavailable');
@@ -43,6 +43,26 @@ test('a fragmented stream becomes model output with measured usage', async (cont
   assert.equal(text, 'Echo: hej.');
   assert.deepEqual(outputs.find((output) => output.kind === 'usage').usage, { source: 'ollama', inputTokens: 12, outputTokens: 3, inferenceMs: 42, estimatedCostUsd: null, billing: null });
   assert.equal(outputs.at(-1).kind, 'result');
+});
+
+test('a reasoning model reports the thinking stage and its length, never the reasoning text', async (context) => {
+  const fake = await startFakeOllama();
+  context.after(fake.close);
+  const outputs = await chat(fake.host, 'thinker:latest');
+  const logs = outputs.filter((output) => output.kind === 'log').map((output) => output.message);
+  assert.equal(logs[1], 'Model myśli…');
+  assert.match(logs[2], /^Model myślał \d+ s, teraz pisze odpowiedź\.$/);
+  assert.ok(Number(/(\d+) s/.exec(logs[2])[1]) >= 1);
+  assert.equal(outputs.filter((output) => output.kind === 'output').map((output) => output.message).join(''), 'Echo: hej.');
+  assert.ok(!JSON.stringify(outputs).includes('Użytkownik'), 'the reasoning text is not reported');
+  assert.equal(outputs.at(-1).kind, 'result');
+});
+
+test('a model without reasoning reports no thinking stage', async (context) => {
+  const fake = await startFakeOllama();
+  context.after(fake.close);
+  const outputs = await chat(fake.host, 'demo-model:latest');
+  assert.ok(!outputs.some((output) => output.kind === 'log' && output.message.startsWith('Model myśl')));
 });
 
 test('missing usage stays unknown instead of zero', async (context) => {
