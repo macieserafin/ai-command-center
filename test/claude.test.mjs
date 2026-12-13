@@ -30,9 +30,11 @@ async function setup(context, flags = {}) {
     }
     await rm(root, { recursive: true, force: true });
   });
-  const observed = async () => (await readFile(join(config, 'state.jsonl'), 'utf8').catch(() => ''))
+  const entries = async () => (await readFile(join(config, 'state.jsonl'), 'utf8').catch(() => ''))
     .split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  return { root, workspace, observed };
+  // Run invocations; `auth status` probes and hook markers are read through `entries`.
+  const observed = async () => (await entries()).filter((entry) => entry.argv || entry.grandchild);
+  return { root, workspace, observed, entries };
 }
 
 async function turn(workspace, prompt, signal = new AbortController().signal) {
@@ -51,13 +53,77 @@ const alive = (pid) => {
   }
 };
 
-test('the P1 command line allows read-only tools, no MCP, API key only and a spend cap', () => {
+test('the P1 command line allows read-only tools, no MCP and a spend cap; --bare only with an API key', () => {
   const args = claudeArgs('sonnet', 0.5);
   for (const expected of [['--tools', 'Read,Grep,Glob'], ['--disallowedTools', 'mcp__*'], ['--permission-mode', 'dontAsk'], ['--max-budget-usd', '0.5'], ['--model', 'sonnet']]) {
     assert.equal(args[args.indexOf(expected[0]) + 1], expected[1], expected[0]);
   }
   for (const flag of ['-p', '--bare', '--strict-mcp-config', '--verbose', '--include-partial-messages']) assert.ok(args.includes(flag), flag);
   assert.equal(claudeArgs(null, 1).includes('--model'), false);
+
+  const subscription = claudeArgs('sonnet', 0.5, 'subscription');
+  assert.equal(subscription.includes('--bare'), false, '--bare would skip the subscription login');
+  for (const flag of ['--safe-mode', '--disable-slash-commands', '--include-hook-events', '--strict-mcp-config']) assert.ok(subscription.includes(flag), flag);
+  assert.deepEqual(JSON.parse(subscription[subscription.indexOf('--settings') + 1]), { disableAllHooks: true });
+  assert.equal(subscription[subscription.indexOf('--tools') + 1], 'Read,Grep,Glob');
+});
+
+test('provider check prefers the subscription login and reads no account details', { timeout: 15000 }, async (context) => {
+  const { entries } = await setup(context, { login: true });
+  const ready = await checkClaude(fakeClaude, 1);
+  assert.equal(ready.state, 'available', ready.detail);
+  assert.equal(ready.mode, 'Subskrypcja Claude');
+  assert.match(ready.detail, /limit subskrypcji/);
+  assert.match(ready.detail, /Logujesz się sam/);
+  assert.match(ready.detail, /ANTHROPIC_API_KEY nie trafia do Claude Code/);
+  assert.equal(JSON.stringify(ready).includes('owner@example.com'), false, 'account details from auth status stay out');
+  const probe = (await entries()).find((entry) => entry.auth);
+  assert.equal(probe.env.includes('ANTHROPIC_API_KEY'), false, 'auth status runs without the key');
+
+  assert.equal((await checkClaude(fakeClaude, 1, { ...process.env, AICC_CLAUDE_AUTH: 'api-key' })).mode, 'Klucz API');
+  const wrong = await checkClaude(fakeClaude, 1, { ...process.env, AICC_CLAUDE_AUTH: 'oauth' });
+  assert.equal(wrong.state, 'error');
+  assert.match(wrong.detail, /AICC_CLAUDE_AUTH/);
+});
+
+test('without a login or a key the card says how to sign in', { timeout: 15000 }, async (context) => {
+  await setup(context);
+  const nothing = await checkClaude(fakeClaude, 1, { ...process.env, ANTHROPIC_API_KEY: '' });
+  assert.equal(nothing.state, 'unavailable');
+  assert.match(nothing.detail, /claude auth login/);
+  assert.match(nothing.detail, /nie widzi danych logowania/);
+  const forced = await checkClaude(fakeClaude, 1, { ...process.env, AICC_CLAUDE_AUTH: 'subscription' });
+  assert.equal(forced.state, 'unavailable', 'the key does not stand in for a missing login');
+});
+
+test('a subscription run keeps the API key away from Claude Code and marks the cost as a reference', { timeout: 15000 }, async (context) => {
+  const { workspace, observed } = await setup(context, { login: true, leaky: true });
+  const outputs = await turn(workspace, 'opisz projekt');
+  assert.equal(outputs.at(-1).kind, 'result', JSON.stringify(outputs.at(-1)));
+  assert.match(outputs[0].message, /Subskrypcja Claude/);
+  assert.equal(outputs.find((output) => output.kind === 'usage').usage.billing, 'subscription');
+  const [run] = await observed();
+  assert.equal(run.hasKey, false, 'ANTHROPIC_API_KEY would win over the login in -p');
+  for (const name of ['CLAUDE_CODE_SAFE_MODE', 'CLAUDE_CODE_DISABLE_CLAUDE_MDS', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY']) assert.ok(run.env.includes(name), name);
+  assert.ok(run.argv.includes('--safe-mode'));
+  assert.equal(JSON.stringify(outputs).includes('owner@example.com'), false);
+});
+
+test('leaking user settings: no hook, plugin or MCP server runs in P1, and any that loads stops the run', { timeout: 30000 }, async (context) => {
+  const { workspace, entries } = await setup(context, { leaky: true });
+  assert.equal((await turn(workspace, 'opisz projekt')).at(-1).kind, 'result', 'API key mode isolates through --bare');
+  await writeFile(join(process.env.CLAUDE_CONFIG_DIR, 'flags.json'), JSON.stringify({ login: true, leaky: true }));
+  assert.equal((await turn(workspace, 'opisz projekt')).at(-1).kind, 'result', 'subscription mode isolates through --safe-mode');
+  assert.equal((await entries()).some((entry) => entry.hookRan), false, 'no hook ran');
+
+  const expected = { hook: ['interrupted', /hook spoza profilu P1 \(SessionStart: SessionStart:startup\)/], plugin: ['failed', /wtyczki: superpowers/], mcp: ['failed', /serwery MCP: github/], key: ['failed', /źródło klucza ANTHROPIC_API_KEY/] };
+  for (const [leak, [kind, message]] of Object.entries(expected)) {
+    await writeFile(join(process.env.CLAUDE_CONFIG_DIR, 'flags.json'), JSON.stringify({ login: true, forceLeak: leak }));
+    const outputs = await turn(workspace, 'opisz projekt');
+    assert.equal(outputs.at(-1).kind, kind, leak);
+    assert.match(outputs.at(-1).message, message, leak);
+    assert.equal(outputs.some((output) => output.kind === 'output'), false, `${leak}: no model output reaches the run`);
+  }
 });
 
 test('provider check needs the CLI, a recent version and an API key', { timeout: 15000 }, async (context) => {
@@ -113,8 +179,8 @@ test('a tool outside the profile stops the run; denials and the budget are repor
 test('extra tools in init refuse the run before any work', { timeout: 15000 }, async (context) => {
   const { workspace } = await setup(context, { tools: ['Read', 'Grep', 'Glob', 'Bash'] });
   const outputs = await turn(workspace, 'opisz projekt');
-  assert.deepEqual(outputs.map((output) => output.kind), ['failed']);
-  assert.match(outputs[0].message, /nie potwierdził profilu P1 \(dodatkowe narzędzia: Bash\)/);
+  assert.deepEqual(outputs.map((output) => output.kind), ['log', 'failed']);
+  assert.match(outputs[1].message, /nie potwierdził profilu P1 \(dodatkowe narzędzia: Bash\)/);
 });
 
 test('cancel ends every process; a lost process is interrupted, one that never started failed', { timeout: 20000 }, async (context) => {
@@ -138,8 +204,8 @@ test('cancel ends every process; a lost process is interrupted, one that never s
   assert.equal(crashed.at(-1).kind, 'interrupted');
   assert.match(crashed.at(-1).message, /bez wyniku \(kod 1\)/);
   const early = await turn(workspace, 'early');
-  assert.deepEqual(early.map((output) => output.kind), ['failed']);
-  assert.match(early[0].message, /nie wystartował \(kod 2\)/);
+  assert.deepEqual(early.map((output) => output.kind), ['log', 'failed']);
+  assert.match(early[1].message, /nie wystartował \(kod 2\)/);
 });
 
 test('control plane runs a Claude task with the key from its environment and never exposes it', { timeout: 30000 }, async (context) => {
@@ -174,6 +240,22 @@ test('control plane runs a Claude task with the key from its environment and nev
     const { argv, hasKey } = (await observed()).at(-1);
     assert.equal(hasKey, true, 'the worker passed the key through to Claude Code');
     assert.equal(argv[argv.indexOf('--max-budget-usd') + 1], '0.25');
+    assert.equal(current.usage.billing, 'api-key');
+
+    // The owner signs in with the subscription: the next run uses it and the key stays in AICC.
+    await writeFile(join(process.env.CLAUDE_CONFIG_DIR, 'flags.json'), JSON.stringify({ login: true }));
+    const second = await (await fetch(new URL(RUNS_PATH, origin), {
+      method: 'POST', headers: { ...headers, 'idempotency-key': 'claude-2' },
+      body: JSON.stringify({ workspaceId: project.id, prompt: 'opisz projekt', provider: 'claude', model: 'sonnet' }),
+    })).json();
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      current = await (await fetch(new URL(`${RUNS_PATH}/${second.id}`, origin), { headers: { cookie } })).json();
+      if (!['queued', 'running'].includes(current.status)) break;
+      await sleep(100);
+    }
+    assert.equal(current.status, 'succeeded');
+    assert.equal(current.usage.billing, 'subscription');
+    assert.equal((await observed()).at(-1).hasKey, false);
   } finally {
     await app.close();
   }
