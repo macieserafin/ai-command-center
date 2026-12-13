@@ -1,5 +1,5 @@
 import { RUN_BILLING, USAGE_SOURCES } from '@aicc/contracts';
-import type { FinishedRunStatus, ProviderId, Run, RunEvent, RunUsage, StartRun } from '@aicc/contracts';
+import type { FinishedRunStatus, HistoryMessage, ProviderId, Run, RunEvent, RunUsage, StartRun } from '@aicc/contracts';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 
@@ -33,6 +33,33 @@ export function runFrom(row: Row): Run {
 export function chatTitle(prompt: string): string {
   const line = prompt.replace(/\s+/g, ' ').trim();
   return line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line;
+}
+
+/** Characters of chat history handed to the next agent; the oldest exchanges go first. */
+export const HISTORY_LIMIT = 60_000;
+const agentNames: Record<ProviderId, string> = { demo: 'Provider testowy', ollama: 'Ollama', codex: 'Codex', claude: 'Claude Code' };
+
+function historyFrom(rows: Row[]): HistoryMessage[] {
+  const exchanges = rows.map((row): HistoryMessage[] => {
+    const provider = row.provider as ProviderId;
+    const status = String(row.status);
+    const answer: HistoryMessage = {
+      role: 'assistant', text: row.reply === null ? '' : String(row.reply),
+      agent: `${agentNames[provider] ?? provider}${row.model === null ? '' : ` · ${String(row.model)}`}`,
+      ...(status === 'failed' || status === 'interrupted' ? { status } : {}),
+    };
+    return [{ role: 'user', text: String(row.prompt) }, answer];
+  });
+  let size = exchanges.flat().reduce((sum, message) => sum + message.text.length, 0);
+  let dropped = 0;
+  while (size > HISTORY_LIMIT && exchanges.length > 1) {
+    size -= exchanges.shift()!.reduce((sum, message) => sum + message.text.length, 0);
+    dropped += 1;
+  }
+  const note: HistoryMessage[] = dropped > 0
+    ? [{ role: 'user', text: `[AICC: pominięto ${dropped} najstarszych wymian tej rozmowy, aby zmieścić się w limicie historii.]` }]
+    : [];
+  return [...note, ...exchanges.flat()];
 }
 
 export function createRunStore(db: DatabaseSync) {
@@ -119,7 +146,7 @@ export function createRunStore(db: DatabaseSync) {
         for (const row of expired) finish(String(row.run_id), 'interrupted', 'Wygasła dzierżawa workera.', now);
 
         const row = db.prepare(`
-          SELECT runs.id, runs.prompt, runs.provider, runs.model, workspaces.directory FROM run_jobs
+          SELECT runs.id, runs.prompt, runs.provider, runs.model, runs.conversation_id, runs.created_at, workspaces.directory FROM run_jobs
           JOIN runs ON runs.id = run_jobs.run_id JOIN workspaces ON workspaces.id = runs.workspace_id
           WHERE run_jobs.token IS NULL ORDER BY runs.created_at, runs.id LIMIT 1
         `).get();
@@ -130,9 +157,15 @@ export function createRunStore(db: DatabaseSync) {
         setStatus.run('running', runId);
         const provider = row.provider as ProviderId;
         event(runId, 'running', provider === 'demo' ? 'Worker odebrał zadanie testowe.' : 'Worker odebrał zadanie.', now);
+        const earlier = row.conversation_id === null ? [] : db.prepare(`
+          SELECT runs.prompt, runs.provider, runs.model, runs.status,
+            (SELECT group_concat(message, '' ORDER BY id) FROM run_events WHERE run_id = runs.id AND kind = 'output') AS reply
+          FROM runs WHERE conversation_id = ? AND id != ? AND (created_at < ? OR (created_at = ? AND id < ?))
+          ORDER BY created_at, id
+        `).all(row.conversation_id, runId, row.created_at, row.created_at, runId);
         return {
           runId, token, prompt: String(row.prompt), provider, model: row.model === null ? null : String(row.model),
-          directory: String(row.directory),
+          directory: String(row.directory), history: historyFrom(earlier),
         };
       });
     },

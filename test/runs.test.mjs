@@ -55,7 +55,7 @@ test('fake run is idempotent and SSE can replay a durable cursor after a restart
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type'), /text\/event-stream/);
   const events = parseEvents(await response.text());
-  assert.deepEqual(events.map((event) => event.kind), ['queued', 'running', 'log', 'succeeded']);
+  assert.deepEqual(events.map((event) => event.kind), ['queued', 'running', 'log', 'output', 'succeeded']);
   assert.ok(events.every((event, index) => !index || event.id > events[index - 1].id));
 
   await app.close();

@@ -1,17 +1,22 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../apps/control-plane/dist/app.js';
 import { CONVERSATIONS_PATH, RUNS_PATH, SESSION_PATH, WORKSPACES_PATH } from '../packages/contracts/dist/index.js';
-import { chatTitle } from '../packages/storage/dist/index.js';
+import { chatPrompt } from '../packages/providers/dist/index.js';
+import { chatTitle, createConversationStore, createRunStore, HISTORY_LIMIT, openDatabase } from '../packages/storage/dist/index.js';
+import { fileURLToPath } from 'node:url';
+import { startFakeOllama } from './fixtures/fake-ollama.mjs';
+
+const fakeClaude = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function start(context) {
-  const directory = await mkdtemp(join(tmpdir(), 'aicc-chat-'));
-  const app = createApp(join(directory, 'aicc.sqlite'), { codexExecutable: null, claudeExecutable: null, ollamaHost: 'http://127.0.0.1:9' });
+async function start(context, options = {}) {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'aicc-chat-')));
+  const app = createApp(join(directory, 'aicc.sqlite'), { codexExecutable: null, claudeExecutable: null, ollamaHost: 'http://127.0.0.1:9', ...options });
   context.after(async () => {
     await app.close();
     await rm(directory, { recursive: true, force: true });
@@ -25,7 +30,16 @@ async function start(context) {
     return { status: response.status, body: response.status === 204 ? null : await response.json() };
   };
   const workspace = (await call(WORKSPACES_PATH, { method: 'POST', body: JSON.stringify({ name: 'Chat', directory }) })).body;
-  return { call, workspace, origin };
+  return { call, workspace, origin, directory };
+}
+
+async function settle(call, conversationId) {
+  for (let attempt = 0; attempt < 150; attempt += 1) {
+    const detail = (await call(`${CONVERSATIONS_PATH}/${conversationId}`)).body;
+    if (detail.messages.every((message) => !['queued', 'running'].includes(message.run.status))) return detail;
+    await sleep(50);
+  }
+  throw new Error('chat did not settle');
 }
 
 test('a chat collects its messages in order, names itself and keeps tasks apart', { timeout: 15000 }, async (context) => {
@@ -96,4 +110,81 @@ test('chat titles are one line of at most 60 characters', () => {
   const long = chatTitle('a'.repeat(100));
   assert.equal(long.length, 60);
   assert.ok(long.endsWith('…'));
+});
+
+test('switching agents mid-chat hands the whole conversation to the next agent', { timeout: 30000 }, async (context) => {
+  const ollama = await startFakeOllama();
+  context.after(() => ollama.close());
+  const { call, workspace, directory } = await start(context, { ollamaHost: ollama.host, claudeExecutable: fakeClaude, claudeBudgetUsd: 0.5 });
+  const config = join(directory, 'claude-config');
+  await mkdir(config);
+  await writeFile(join(config, 'flags.json'), '{}');
+  const previous = { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY };
+  process.env.CLAUDE_CONFIG_DIR = config;
+  process.env.ANTHROPIC_API_KEY = 'sk-ant-chat-fixture';
+  context.after(() => {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
+  const chat = (await call(CONVERSATIONS_PATH, { method: 'POST', body: JSON.stringify({ workspaceId: workspace.id }) })).body;
+  const send = async (key, prompt, provider, model) => {
+    await call(RUNS_PATH, {
+      method: 'POST', headers: { 'idempotency-key': key },
+      body: JSON.stringify({ workspaceId: workspace.id, conversationId: chat.id, prompt, provider, model }),
+    });
+    return settle(call, chat.id);
+  };
+
+  await send('1', 'Jak się nazywa projekt?', 'ollama', 'demo-model:latest');
+  assert.deepEqual(ollama.state.lastMessages, [{ role: 'user', content: 'Jak się nazywa projekt?' }], 'the first message has no history');
+
+  const second = await send('2', 'Przeczytaj README', 'claude', 'sonnet');
+  assert.equal(second.messages[1].run.status, 'succeeded');
+  assert.equal(second.messages[1].reply, 'Sprawdzam plik.\n\nREADME opisuje projekt.');
+  const runs = (await readFile(join(config, 'state.jsonl'), 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((entry) => entry.argv);
+  const claudePrompt = runs.at(-1).prompt;
+  assert.match(claudePrompt, /### Użytkownik\nJak się nazywa projekt\?/);
+  assert.match(claudePrompt, /### Ollama · demo-model:latest\nEcho: Jak się nazywa projekt\?\./);
+  assert.ok(claudePrompt.endsWith('### Nowa wiadomość użytkownika\nPrzeczytaj README'));
+
+  await send('3', 'Podsumuj', 'ollama', 'demo-model:latest');
+  assert.deepEqual(ollama.state.lastMessages.map((message) => message.role), ['user', 'assistant', 'user', 'assistant', 'user']);
+  assert.equal(ollama.state.lastMessages[3].content, 'Sprawdzam plik.\n\nREADME opisuje projekt.', 'the Claude answer reaches Ollama');
+
+  await send('4', 'Zepsuty model', 'ollama', 'broken:latest');
+  await send('5', 'Dalej', 'ollama', 'demo-model:latest');
+  assert.match(ollama.state.lastMessages[7].content, /\[AICC: odpowiedź przerwana, mogła być niepełna\]/, 'an interrupted answer is marked');
+});
+
+test('history keeps the newest exchanges within the limit and a task gets none', () => {
+  assert.equal(chatPrompt([], 'zadanie'), 'zadanie');
+  const prompt = chatPrompt([
+    { role: 'user', text: 'a' },
+    { role: 'assistant', text: '', agent: 'Codex', status: 'failed' },
+  ], 'b');
+  assert.match(prompt, /### Codex\n\(brak treści\)\n\[AICC: odpowiedź nie powstała\]/);
+  assert.equal(HISTORY_LIMIT, 60_000);
+});
+
+test('the oldest exchanges are dropped, with a note, when the history is over the limit', (context) => {
+  const db = openDatabase(':memory:');
+  context.after(() => db.close());
+  db.prepare("INSERT INTO workspaces (id, name, directory, created_at) VALUES ('w', 'W', '/w', '2026-12-13T00:00:00Z')").run();
+  const chat = createConversationStore(db).create('w', '', 0);
+  const runs = createRunStore(db);
+  const answer = 'x'.repeat(HISTORY_LIMIT / 2);
+  for (const [index, prompt] of ['pierwsze', 'drugie'].entries()) {
+    runs.enqueue({ workspaceId: 'w', conversationId: chat.id, prompt }, `k${index}`, index + 1);
+    const claim = runs.claim(10 + index, 10_000);
+    runs.append(claim.runId, claim.token, answer, 11 + index, 'output');
+    runs.complete(claim.runId, claim.token, 'succeeded', 'ok', 12 + index);
+  }
+  runs.enqueue({ workspaceId: 'w', conversationId: chat.id, prompt: 'trzecie' }, 'k2', 20);
+  const { history } = runs.claim(30, 10_000);
+  assert.equal(history.length, 3);
+  assert.match(history[0].text, /pominięto 1 najstarszych wymian/);
+  assert.deepEqual(history.slice(1).map((message) => message.role === 'user' ? message.text : message.text.length), ['drugie', HISTORY_LIMIT / 2]);
 });

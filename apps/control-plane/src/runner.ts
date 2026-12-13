@@ -112,6 +112,7 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
     const input: WorkerInput = {
       provider: claim.provider,
       prompt: claim.prompt,
+      history: claim.history,
       model: claim.model,
       host: claim.provider === 'ollama' ? options.ollamaHost : null,
       executable,
