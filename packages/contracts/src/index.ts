@@ -3,6 +3,13 @@ export const SESSION_PATH = '/api/v1/session';
 export const WORKSPACES_PATH = '/api/v1/workspaces';
 export const RUNS_PATH = '/api/v1/runs';
 export const PROVIDERS_PATH = '/api/v1/providers';
+export const CONVERSATIONS_PATH = '/api/v1/conversations';
+/** Longest message or task text accepted by the API. */
+export const MAXIMUM_PROMPT_LENGTH = 16_000;
+
+export function conversationPath(conversationId: string): string {
+  return `${CONVERSATIONS_PATH}/${encodeURIComponent(conversationId)}`;
+}
 
 export function runPath(runId: string): string {
   return `${RUNS_PATH}/${encodeURIComponent(runId)}`;
@@ -59,6 +66,8 @@ export type RunBilling = (typeof RUN_BILLING)[number];
 export interface Run {
   id: string;
   workspaceId: string;
+  /** The chat this run answers; null for a standalone task. */
+  conversationId: string | null;
   provider: ProviderId;
   model: string | null;
   status: RunStatus;
@@ -69,9 +78,38 @@ export interface Run {
 
 export interface StartRun {
   workspaceId: string;
+  /** Sends the prompt as the next message of this chat (same workspace). */
+  conversationId?: string;
   prompt: string;
   provider?: ProviderId;
   model?: string;
+}
+
+/** A chat in a workspace. Each message is a run; the agent may change from one message to the next. */
+export interface Conversation {
+  id: string;
+  workspaceId: string;
+  /** Empty until the first message names the chat. */
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateConversation {
+  workspaceId: string;
+  title?: string;
+}
+
+/** One exchange: the owner's message and the agent's answer (model text so far). */
+export interface ChatMessage {
+  run: Run;
+  prompt: string;
+  reply: string;
+}
+
+export interface ConversationDetail {
+  conversation: Conversation;
+  messages: ChatMessage[];
 }
 
 export interface RunEvent {
