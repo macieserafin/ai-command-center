@@ -182,8 +182,9 @@ form { display: grid; gap: 0.6rem; }
 .tag-demo { background: color-mix(in srgb, var(--warn) 18%, var(--surface)); color: var(--warn); }
 .status::before { content: ''; width: 0.4rem; height: 0.4rem; border-radius: 50%; background: currentColor; }
 .status-succeeded, .provider-available { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, var(--surface)); }
-.status-running, .status-queued { color: var(--info); background: color-mix(in srgb, var(--info) 12%, var(--surface)); }
+.status-running, .status-queued, .status-cancelling { color: var(--info); background: color-mix(in srgb, var(--info) 12%, var(--surface)); }
 .status-failed, .provider-error { color: var(--error); background: color-mix(in srgb, var(--error) 12%, var(--surface)); }
+.status-cancelled { color: var(--muted); background: var(--raised); }
 .status-interrupted, .status-unknown { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, var(--surface)); }
 .provider-unavailable { color: var(--muted); }
 
@@ -276,3 +277,6 @@ dialog form { gap: 0.8rem; }
 .composer-bar .picker-block { flex: 1; min-width: 0; }
 .steps-fold > summary { cursor: pointer; width: fit-content; }
 .steps-fold[open] > summary { margin-bottom: 0.5rem; }
+.card-actions { display: inline-flex; align-items: center; gap: 0.5rem; }
+.error-text { color: var(--error); }
+.notice-info { background: color-mix(in srgb, var(--info) 12%, var(--surface)); }

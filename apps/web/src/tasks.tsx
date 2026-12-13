@@ -1,4 +1,4 @@
-import { MAXIMUM_PROMPT_LENGTH, RUNS_PATH, runEventsPath, runPath } from '@aicc/contracts';
+import { cancelPath, MAXIMUM_PROMPT_LENGTH, RUNS_PATH, runEventsPath, runPath } from '@aicc/contracts';
 import type { Run, RunEvent, Workspace } from '@aicc/contracts';
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -165,6 +165,32 @@ export function Timeline({ events }: { events: RunEvent[] }) {
   );
 }
 
+/** Asks AICC to stop a run; the status then shows whether the agent confirmed. */
+export function CancelButton({ runId, label = 'Anuluj', onCancelled }: { runId: string; label?: string; onCancelled?: () => void }) {
+  const [state, setState] = useState<'idle' | 'sending' | 'sent'>('idle');
+  const [error, setError] = useState<string | null>(null);
+  async function cancel() {
+    setState('sending');
+    setError(null);
+    try {
+      await api<Run>(cancelPath(runId), { method: 'POST', body: '{}' });
+      setState('sent');
+      onCancelled?.();
+    } catch (caught) {
+      setState('idle');
+      setError(caught instanceof Error ? caught.message : 'Nie udało się anulować.');
+    }
+  }
+  return (
+    <>
+      <button type="button" className="ghost" onClick={() => void cancel()} disabled={state !== 'idle'}>
+        {state === 'idle' ? label : 'Anulowanie…'}
+      </button>
+      {error && <span className="small error-text" role="alert">{error}</span>}
+    </>
+  );
+}
+
 export function RunDetails({ runId }: { runId: string }) {
   const { resource, reload } = useResource(() => api<Run>(runPath(runId)), `run-${runId}`);
   const { events, stream, retry } = useRunEvents(runId);
@@ -191,7 +217,10 @@ export function RunDetails({ runId }: { runId: string }) {
       <section className="card" aria-labelledby="run-heading">
         <div className="card-head">
           <h2 id="run-heading">Run {run.id.slice(0, 8)}</h2>
-          <StatusBadge status={status} />
+          <span className="card-actions">
+            {(status === 'queued' || status === 'running') && <CancelButton runId={run.id} onCancelled={reload} />}
+            <StatusBadge status={status} />
+          </span>
         </div>
         <dl className="facts">
           <dt>Agent</dt><dd><ProviderBadge provider={run.provider} model={run.model} /></dd>
@@ -202,6 +231,9 @@ export function RunDetails({ runId }: { runId: string }) {
         </dl>
         {status === 'interrupted' && (
           <p className="notice notice-warning">Run został przerwany bez potwierdzenia skutku. Nie jest ponawiany automatycznie.</p>
+        )}
+        {status === 'cancelling' && (
+          <p className="notice notice-info" role="status">AICC poprosiło agenta o zatrzymanie i czeka na potwierdzenie. Bez potwierdzenia run zostanie oznaczony jako przerwany.</p>
         )}
       </section>
       {(run.provider !== 'demo' || answer) && (

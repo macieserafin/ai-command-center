@@ -4,8 +4,10 @@ import type { RunStatus } from '@aicc/contracts';
 const labels: Record<RunStatus, string> = {
   queued: 'W kolejce',
   running: 'W toku',
+  cancelling: 'Anulowanie…',
   succeeded: 'Zakończony',
   failed: 'Błąd',
+  cancelled: 'Anulowany',
   interrupted: 'Przerwany · skutek niepewny',
 };
 

@@ -128,12 +128,10 @@ export async function runOllamaChat(input: ChatInput, emit: (output: WorkerOutpu
     emit({ kind: 'interrupted', message: 'Strumień Ollama zakończył się bez potwierdzenia końca odpowiedzi. Stan inferencji jest nieznany.' });
   } catch (error) {
     flush();
-    emit({
-      kind: 'interrupted',
-      message: signal.aborted
-        ? 'AICC przerwało połączenie z Ollama (transport). Stan inferencji po stronie serwera jest nieznany.'
-        : `Strumień Ollama został przerwany: ${error instanceof Error ? error.message : 'nieznany błąd'}. Stan inferencji jest nieznany.`,
-    });
+    // Ollama only generates text: closing the stream on request stops the answer and changes nothing else.
+    emit(signal.aborted
+      ? { kind: 'cancelled', message: 'Anulowano. AICC zamknęło połączenie z Ollama; serwer może jeszcze chwilę liczyć, ale nic nie zmienia.' }
+      : { kind: 'interrupted', message: `Strumień Ollama został przerwany: ${error instanceof Error ? error.message : 'nieznany błąd'}. Stan inferencji jest nieznany.` });
   } finally {
     signal.removeEventListener('abort', abort);
   }

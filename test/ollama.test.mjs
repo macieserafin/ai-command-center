@@ -66,7 +66,7 @@ test('a missing model or server fails without starting inference', async (contex
   assert.match(offline[0].message, /Żądanie nie zostało wysłane/);
 });
 
-test('aborting closes the transport and leaves the inference state unknown', async (context) => {
+test('cancelling closes the transport and confirms the stop', async (context) => {
   const fake = await startFakeOllama();
   context.after(fake.close);
   const controller = new AbortController();
@@ -74,8 +74,8 @@ test('aborting closes the transport and leaves the inference state unknown', asy
   await new Promise((resolve) => setTimeout(resolve, 100));
   controller.abort();
   const outputs = await running;
-  assert.equal(outputs.at(-1).kind, 'interrupted');
-  assert.match(outputs.at(-1).message, /transport.*Stan inferencji po stronie serwera jest nieznany/);
+  assert.equal(outputs.at(-1).kind, 'cancelled');
+  assert.match(outputs.at(-1).message, /zamknęło połączenie z Ollama/);
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(fake.state.closedStreams, 1, 'the HTTP stream was closed on the server side');
 });
@@ -131,7 +131,7 @@ test('control plane runs an Ollama task end to end and reports providers', { tim
   async function settled(id) {
     for (let attempt = 0; attempt < 100; attempt += 1) {
       const current = await (await fetch(new URL(`${RUNS_PATH}/${id}`, origin), { headers: { cookie } })).json();
-      if (!['queued', 'running'].includes(current.status)) return current;
+      if (!['queued', 'running', 'cancelling'].includes(current.status)) return current;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     throw new Error('run did not settle');

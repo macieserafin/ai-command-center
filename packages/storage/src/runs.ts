@@ -46,7 +46,7 @@ function historyFrom(rows: Row[]): HistoryMessage[] {
     const answer: HistoryMessage = {
       role: 'assistant', text: row.reply === null ? '' : String(row.reply),
       agent: `${agentNames[provider] ?? provider}${row.model === null ? '' : ` · ${String(row.model)}`}`,
-      ...(status === 'failed' || status === 'interrupted' ? { status } : {}),
+      ...(status === 'failed' || status === 'cancelled' || status === 'interrupted' ? { status } : {}),
     };
     return [{ role: 'user', text: String(row.prompt) }, answer];
   });
@@ -173,6 +173,32 @@ export function createRunStore(db: DatabaseSync) {
           directory: String(row.directory), history: historyFrom(earlier), resume,
         };
       });
+    },
+
+    /**
+     * The owner's request to stop a run. A queued run is cancelled at once; a running one waits for the
+     * agent's confirmation in `cancelling`.
+     */
+    cancel(runId: string, now: number) {
+      return transaction(() => {
+        const row = byId.get(runId);
+        if (!row) return { outcome: 'missing' as const };
+        const status = String(row.status);
+        if (status === 'queued') {
+          finish(runId, 'cancelled', 'Anulowano przed startem. Agent nie dostał zadania.', now);
+        } else if (status === 'running') {
+          setStatus.run('cancelling', runId);
+          event(runId, 'cancelling', 'Anulowanie: AICC prosi agenta o zatrzymanie i czeka na potwierdzenie.', now);
+        } else if (status !== 'cancelling') {
+          return { outcome: 'finished' as const, run: runFrom(row) };
+        }
+        return { outcome: 'accepted' as const, run: runFrom(byId.get(runId)!) };
+      });
+    },
+
+    /** Whether the owner asked to stop this run. */
+    cancelRequested(runId: string): boolean {
+      return byId.get(runId)?.status === 'cancelling';
     },
 
     renew(runId: string, token: string, now: number, leaseMs: number): boolean {

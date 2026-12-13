@@ -16,6 +16,10 @@ export function runPath(runId: string): string {
   return `${RUNS_PATH}/${encodeURIComponent(runId)}`;
 }
 
+export function cancelPath(runId: string): string {
+  return `${runPath(runId)}/cancel`;
+}
+
 export function runEventsPath(runId: string): string {
   return `${runPath(runId)}/events`;
 }
@@ -35,11 +39,16 @@ export interface RegisterWorkspace {
   directory: string;
 }
 
-export type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'interrupted';
-export type FinishedRunStatus = Exclude<RunStatus, 'queued' | 'running'>;
+/**
+ * `cancelling`: the owner asked to stop a running run and AICC is waiting for the agent to confirm.
+ * `cancelled`: stopped on request, and the stop is confirmed (or the run never started).
+ * `interrupted`: ended without confirmation, so the outcome is unknown.
+ */
+export type RunStatus = 'queued' | 'running' | 'cancelling' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
+export type FinishedRunStatus = Exclude<RunStatus, 'queued' | 'running' | 'cancelling'>;
 
 export function isFinishedRun(status: RunStatus): status is FinishedRunStatus {
-  return status === 'succeeded' || status === 'failed' || status === 'interrupted';
+  return status === 'succeeded' || status === 'failed' || status === 'cancelled' || status === 'interrupted';
 }
 
 export const PROVIDER_IDS = ['demo', 'ollama', 'codex', 'claude'] as const;
@@ -152,7 +161,7 @@ export interface HistoryMessage {
   /** Who answered, e.g. "Claude Code · sonnet". Assistant messages only. */
   agent?: string;
   /** How that answer ended when it did not succeed. Assistant messages only. */
-  status?: 'failed' | 'interrupted';
+  status?: 'failed' | 'cancelled' | 'interrupted';
 }
 
 /** Read-only configuration of this AICC instance. Each value is set through the environment variable named. */
@@ -202,7 +211,14 @@ export type WorkerOutput =
   /** The agent's session for this run, kept so the next chat message can resume it. */
   | { kind: 'session'; id: string }
   /** failed: the provider certainly did not complete the work. interrupted: the outcome is uncertain. */
-  | { kind: 'failed' | 'interrupted'; message: string };
+  | { kind: 'failed' | 'interrupted'; message: string }
+  /** The run stopped on the owner's request and the agent confirmed it. */
+  | { kind: 'cancelled'; message: string };
+
+/** Control plane → worker after the input: stop the turn now. */
+export interface WorkerCancel {
+  kind: 'cancel';
+}
 
 export function isControlPlaneHealth(value: unknown): value is typeof CONTROL_PLANE_HEALTH {
   return (

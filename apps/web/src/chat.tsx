@@ -8,7 +8,7 @@ import { loadWorkspaces, openAddProject } from './projects';
 import { ProviderBadge, UsageFacts } from './providers';
 import { Empty, ErrorNotice, Loading, useResource } from './resource';
 import { formatTime, isActive, StatusBadge } from './status';
-import { pollMs, streamText, Timeline, useRunEvents } from './tasks';
+import { CancelButton, pollMs, streamText, Timeline, useRunEvents } from './tasks';
 import { usePageTitle } from './title';
 
 export function listConversations(workspaceId?: string) {
@@ -84,6 +84,7 @@ function LiveReply({ message, onDone }: { message: ChatMessage; onDone: () => vo
     <>
       {reply ? <div className="answer">{reply}</div> : <p className="muted typing">{last?.message ?? 'Agent pracuje…'}</p>}
       {stream !== 'open' && stream !== 'closed' && <p className="muted small" role="status">{streamText[stream]}</p>}
+      {stream !== 'closed' && <div><CancelButton runId={message.run.id} label="Zatrzymaj odpowiedź" /></div>}
     </>
   );
 }

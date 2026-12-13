@@ -1,6 +1,10 @@
 import type { HistoryMessage } from '@aicc/contracts';
 
-const endings = { failed: 'odpowiedź nie powstała', interrupted: 'odpowiedź przerwana, mogła być niepełna' } as const;
+const endings = {
+  failed: 'odpowiedź nie powstała',
+  cancelled: 'odpowiedź anulowana przez użytkownika, mogła być niepełna',
+  interrupted: 'odpowiedź przerwana, mogła być niepełna',
+} as const;
 
 /** A history message as text: an answer that did not succeed says so, an empty one is marked. */
 export function historyNote(message: HistoryMessage): string {

@@ -345,12 +345,9 @@ export async function runCodexTurn(input: TurnInput, emit: (output: WorkerOutput
       ]);
       flush();
       const confirmed = typeof stopped === 'object' && stopped.status === 'interrupted';
-      emit({
-        kind: 'interrupted',
-        message: confirmed
-          ? 'AICC przerwało turę Codex. Codex potwierdził przerwanie.'
-          : 'AICC przerwało turę Codex bez potwierdzenia. Stan tury jest nieznany.',
-      });
+      emit(confirmed
+        ? { kind: 'cancelled', message: 'Anulowano. Codex potwierdził przerwanie tury.' }
+        : { kind: 'interrupted', message: 'AICC przerwało turę Codex bez potwierdzenia. Stan tury jest nieznany.' });
       return;
     }
     flush();

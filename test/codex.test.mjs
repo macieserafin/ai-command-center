@@ -124,7 +124,7 @@ test('a tool outside the profile is interrupted', { timeout: 15000 }, async (con
 });
 
 test('cancel interrupts the turn and ends every process it started', { timeout: 20000 }, async (context) => {
-  for (const [prompt, expected] of [['slow', /Codex potwierdził przerwanie/], ['hang', /bez potwierdzenia. Stan tury jest nieznany/]]) {
+  for (const [prompt, kind, expected] of [['slow', 'cancelled', /Codex potwierdził przerwanie/], ['hang', 'interrupted', /bez potwierdzenia. Stan tury jest nieznany/]]) {
     const { workspace, observed } = await setup(context);
     const controller = new AbortController();
     const running = turn(workspace, prompt, controller.signal);
@@ -136,7 +136,7 @@ test('cancel interrupts the turn and ends every process it started', { timeout: 
     assert.ok(grandchild, `${prompt}: the fake started a child process`);
     controller.abort();
     const outputs = await running;
-    assert.equal(outputs.at(-1).kind, 'interrupted', prompt);
+    assert.equal(outputs.at(-1).kind, kind, prompt);
     assert.match(outputs.at(-1).message, expected);
     await sleep(200);
     assert.equal(alive(grandchild), false, `${prompt}: no process outlives the run`);
@@ -193,7 +193,7 @@ async function controlPlaneRun(app, workspace) {
   let current;
   for (let attempt = 0; attempt < 100; attempt += 1) {
     current = await (await fetch(new URL(`${RUNS_PATH}/${run.id}`, origin), { headers: { cookie } })).json();
-    if (!['queued', 'running'].includes(current.status)) break;
+    if (!['queued', 'running', 'cancelling'].includes(current.status)) break;
     await sleep(100);
   }
   assert.equal(current.status, 'succeeded');

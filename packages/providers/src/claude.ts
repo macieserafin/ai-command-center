@@ -361,7 +361,8 @@ export async function runClaudeTurn(input: TurnInput, emit: (output: WorkerOutpu
     return;
   }
   if (stop === 'cancel') {
-    emit({ kind: 'interrupted', message: 'AICC przerwało turę Claude Code. Stan tury jest nieznany.' });
+    // P1 allows only reading tools, and the whole process tree has exited: the stop is confirmed.
+    emit({ kind: 'cancelled', message: 'Anulowano. Proces Claude Code zatrzymany; w profilu P1 agent mógł tylko czytać pliki.' });
     return;
   }
   if (stop) {
