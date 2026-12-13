@@ -192,13 +192,17 @@ test('a chat starts on the start page and keeps the conversation when the agent 
   await page.getByLabel('Wiadomość', { exact: true }).fill('Streść');
   await page.getByLabel('Wiadomość', { exact: true }).press('Enter');
   await expect(thread.getByRole('article', { name: 'Odpowiedź: Ollama' })).toContainText('Echo: Streść.');
-  await expect(thread.getByRole('listitem')).toHaveCount(2);
+  await expect(thread.locator(':scope > li')).toHaveCount(2);
+  const ollamaAnswer = thread.getByRole('article', { name: 'Odpowiedź: Ollama' });
+  await ollamaAnswer.getByText('Kroki i użycie').click();
+  await expect(ollamaAnswer.getByRole('list', { name: 'Oś zdarzeń' })).toBeVisible();
+  await expect(ollamaAnswer.getByText('42 ms')).toBeVisible();
 
   // Back to Claude Code: it receives the Ollama answer in the chat history.
   await page.getByLabel('Agent', { exact: true }).selectOption('claude');
   await page.getByLabel('Wiadomość', { exact: true }).fill('Co powiedziała Ollama?');
   await page.getByRole('button', { name: 'Wyślij' }).click();
-  await expect(thread.getByRole('listitem')).toHaveCount(3);
+  await expect(thread.locator(':scope > li')).toHaveCount(3);
   await expect(thread.getByRole('article', { name: 'Odpowiedź: Claude Code' })).toHaveCount(2);
   await expect(thread.getByRole('article', { name: 'Odpowiedź: Claude Code' }).last()).toContainText('README opisuje projekt.');
   const runs = (await readFile(join(process.env.AICC_E2E_CLAUDE_CONFIG, 'state.jsonl'), 'utf8'))

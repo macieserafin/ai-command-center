@@ -5,10 +5,10 @@ import type { FormEvent, KeyboardEvent } from 'react';
 import { AGENT_NAMES, AgentPicker, agentChoice, notifyChange, useAgentSelection, useChanges, useProviders } from './agents';
 import { api } from './api';
 import { loadWorkspaces, openAddProject } from './projects';
-import { ProviderBadge } from './providers';
+import { ProviderBadge, UsageFacts } from './providers';
 import { Empty, ErrorNotice, Loading, useResource } from './resource';
 import { formatTime, isActive, StatusBadge } from './status';
-import { pollMs, streamText, useRunEvents } from './tasks';
+import { pollMs, streamText, Timeline, useRunEvents } from './tasks';
 import { usePageTitle } from './title';
 
 export function listConversations(workspaceId?: string) {
@@ -105,8 +105,30 @@ function Message({ message, live, onDone }: { message: ChatMessage; live: boolea
           : message.reply ? <div className="answer">{message.reply}</div>
             : <p className="muted">{run.status === 'failed' ? 'Odpowiedź nie powstała. Szczegóły pokazują przyczynę.' : 'Brak treści odpowiedzi.'}</p>}
         {run.status === 'interrupted' && <p className="muted small">Przerwane bez potwierdzenia skutku. Odpowiedź może być niepełna.</p>}
+        {!live && <Steps run={run} />}
       </article>
     </li>
+  );
+}
+
+/** The agent's steps (commands, tools, logs) and usage, folded under the answer and loaded when opened. */
+function Steps({ run }: { run: Run }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="steps-fold" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="muted small">Kroki i użycie</summary>
+      {open && <StepsBody run={run} />}
+    </details>
+  );
+}
+
+function StepsBody({ run }: { run: Run }) {
+  const { events, stream } = useRunEvents(run.id);
+  return (
+    <div className="stack">
+      <dl className="facts"><UsageFacts run={run} /></dl>
+      {stream === 'connecting' && events.length === 0 ? <Loading label="Wczytuję kroki…" /> : <Timeline events={events} />}
+    </div>
   );
 }
 

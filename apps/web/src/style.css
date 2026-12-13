@@ -274,3 +274,5 @@ dialog form { gap: 0.8rem; }
 .composer:focus-within { border-color: var(--accent); }
 .composer-bar { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
 .composer-bar .picker-block { flex: 1; min-width: 0; }
+.steps-fold > summary { cursor: pointer; width: fit-content; }
+.steps-fold[open] > summary { margin-bottom: 0.5rem; }
