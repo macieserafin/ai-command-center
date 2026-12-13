@@ -109,7 +109,7 @@ export function Connections() {
   );
 }
 
-function minutes(ms: number): string {
+export function minutes(ms: number): string {
   return `${Math.round(ms / 60_000)} min`;
 }
 

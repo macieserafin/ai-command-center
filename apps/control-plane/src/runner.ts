@@ -1,6 +1,6 @@
 import { RUN_BILLING, SESSION_PATTERN, USAGE_SOURCES } from '@aicc/contracts';
 import type { ProviderId, WorkerInput, WorkerOutput } from '@aicc/contracts';
-import { claudeEnvironment, codexEnvironment } from '@aicc/providers';
+import { claudeEnvironment, codexEnvironment, killTree } from '@aicc/providers';
 import type { createRunStore } from '@aicc/storage';
 import type { FastifyInstance } from 'fastify';
 import { fork } from 'node:child_process';
@@ -40,6 +40,22 @@ function isWorkerOutput(value: unknown): value is WorkerOutput {
     typeof output.message === 'string' && output.message.length <= maximumMessage;
 }
 
+/**
+ * Stops a worker and every agent process under it. On Windows `kill()` terminates the worker at once, so its
+ * own cleanup never runs: the whole tree goes with `taskkill /T`. On POSIX SIGTERM lets the worker stop its
+ * agent first, with SIGKILL as the fallback.
+ */
+function stopWorker(child: ChildProcess): void {
+  if (process.platform === 'win32') {
+    killTree(child);
+    return;
+  }
+  child.kill('SIGTERM');
+  setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  }, 5000).unref();
+}
+
 export function startRunner(app: FastifyInstance, store: ReturnType<typeof createRunStore>, options: RunnerOptions): void {
   interface Active { child: ChildProcess; runId: string; token: string; deadline: number; provider: ProviderId; cancelSentAt?: number }
   const active = new Map<string, Active>();
@@ -53,14 +69,14 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
     }
     if (run.cancelSentAt !== undefined && now - run.cancelSentAt >= cancelGraceMs) {
       store.complete(run.runId, run.token, 'interrupted', 'Agent nie potwierdził anulowania. AICC zatrzymało proces, stan tury jest nieznany.', now);
-      run.child.kill();
+      stopWorker(run.child);
     } else if (now >= run.deadline) {
       const detail = run.provider === 'demo' ? '' : ' Połączenie z providerem przerwano, stan inferencji jest nieznany.';
       store.complete(run.runId, run.token, 'interrupted', `Przekroczono czas wykonania.${detail}`, now);
-      run.child.kill();
+      stopWorker(run.child);
     } else if (!store.renew(run.runId, run.token, now, leaseMs)) {
       store.complete(run.runId, run.token, 'interrupted', 'Utracono dzierżawę workera.', now);
-      run.child.kill();
+      stopWorker(run.child);
     }
   }
 
@@ -152,7 +168,7 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
     child.send(input, (error) => {
       if (error && !stopping) {
         store.complete(claim.runId, claim.token, 'failed', 'Nie udało się przekazać zadania workerowi.', Date.now());
-        child.kill();
+        stopWorker(child);
       }
     });
   }
@@ -166,7 +182,7 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
     clearInterval(timer);
     for (const run of active.values()) {
       store.complete(run.runId, run.token, 'interrupted', 'Control plane został zatrzymany.', Date.now());
-      run.child.kill();
+      stopWorker(run.child);
     }
   });
 }
