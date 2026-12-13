@@ -68,6 +68,9 @@ function usageFrom(part: Record<string, unknown>): RunUsage | null {
   return usage.inputTokens === null && usage.outputTokens === null && usage.inferenceMs === null ? null : usage;
 }
 
+/** Progress message while a reasoning model thinks; the chat shows it with a running timer. */
+export const thinkingMessage = 'Model myśli…';
+
 interface ChatInput {
   host: string;
   model: string;
@@ -81,6 +84,8 @@ interface ChatInput {
  * - failed: Ollama refused the request or was unreachable, so no inference ran.
  * - interrupted: the stream ended without `done` or was aborted by AICC. Aborting closes the HTTP
  *   connection (transport); whether the server finished the inference is unknown.
+ * A reasoning model streams `message.thinking` before the answer: only the stage and its length are
+ * reported, never the reasoning text.
  */
 export async function runOllamaChat(input: ChatInput, emit: (output: WorkerOutput) => void, signal: AbortSignal): Promise<void> {
   const client = new Ollama({ host: input.host });
@@ -110,9 +115,21 @@ export async function runOllamaChat(input: ChatInput, emit: (output: WorkerOutpu
     lastFlush = Date.now();
   };
 
+  let thinkingSince: number | null = null;
+  let thought = false;
   try {
     for await (const part of stream) {
-      const message = part.message as { content?: unknown } | undefined;
+      const message = part.message as { content?: unknown; thinking?: unknown } | undefined;
+      if (!thought && typeof message?.thinking === 'string' && message.thinking) {
+        thought = true;
+        thinkingSince = Date.now();
+        emit({ kind: 'log', message: thinkingMessage });
+      }
+      if (typeof message?.content === 'string' && message.content && thinkingSince !== null) {
+        const seconds = Math.max(1, Math.round((Date.now() - thinkingSince) / 1000));
+        emit({ kind: 'log', message: `Model myślał ${seconds} s, teraz pisze odpowiedź.` });
+        thinkingSince = null;
+      }
       if (typeof message?.content === 'string') pending += message.content;
       if (pending.length >= flushChars || Date.now() - lastFlush >= flushMs) flush();
       if (part.done) {

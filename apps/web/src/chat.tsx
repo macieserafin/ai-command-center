@@ -75,6 +75,8 @@ function LiveReply({ message, onDone }: { message: ChatMessage; onDone: () => vo
   const { events, stream } = useRunEvents(message.run.id);
   const reply = events.filter((event) => event.kind === 'output').map((event) => event.message).join('');
   const last = [...events].reverse().find((event) => event.kind === 'log');
+  // A stage without visible text (loading, thinking) gets a running timer, so a long wait does not look stuck.
+  const since = Date.parse(last?.at ?? message.run.createdAt);
   const finished = useRef(onDone);
   finished.current = onDone;
   useEffect(() => {
@@ -82,11 +84,24 @@ function LiveReply({ message, onDone }: { message: ChatMessage; onDone: () => vo
   }, [stream]);
   return (
     <>
-      {reply ? <div className="answer">{reply}</div> : <p className="muted typing">{last?.message ?? 'Agent pracuje…'}</p>}
+      {reply ? <div className="answer">{reply}</div>
+        : <p className="muted typing">{last?.message ?? 'Agent pracuje…'}{stream !== 'closed' && <Elapsed since={since} />}</p>}
       {stream !== 'open' && stream !== 'closed' && <p className="muted small" role="status">{streamText[stream]}</p>}
       {stream !== 'closed' && <div><CancelButton runId={message.run.id} label="Zatrzymaj odpowiedź" /></div>}
     </>
   );
+}
+
+/** Seconds since `since`, updated every second; hidden for the first second. */
+function Elapsed({ since }: { since: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds = Math.floor((now - since) / 1000);
+  if (!Number.isFinite(seconds) || seconds < 1) return null;
+  return <span className="elapsed" aria-label={`od ${seconds} s`}> · {seconds} s</span>;
 }
 
 function Message({ message, live, onDone }: { message: ChatMessage; live: boolean; onDone: () => void }) {

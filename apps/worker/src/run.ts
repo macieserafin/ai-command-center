@@ -51,11 +51,18 @@ async function withResume(input: WorkerInput, emit: (output: WorkerOutput) => vo
 
 /** The demo provider waits this long before answering when the prompt asks for it ("wolno"), so tests can cancel it. */
 const demoDelayMs = 30_000;
+/** The demo provider "thinks" this long when the prompt asks for it ("pomyśl"), like a reasoning model. */
+const demoThinkMs = 2_500;
 
 async function run(input: WorkerInput): Promise<void> {
   if (input.provider === 'demo') {
     await send({ kind: 'log', message: 'Provider testowy odebrał polecenie.' });
     if (input.history.length > 0) await send({ kind: 'log', message: `Historia rozmowy: ${input.history.length} wiadomości.` });
+    if (input.prompt.includes('pomyśl')) {
+      await send({ kind: 'log', message: 'Model myśli…' });
+      await new Promise((resolve) => setTimeout(resolve, demoThinkMs));
+      await send({ kind: 'log', message: `Model myślał ${demoThinkMs / 1000} s, teraz pisze odpowiedź.` });
+    }
     if (input.prompt.includes('wolno')) {
       await new Promise((resolve) => {
         const timer = setTimeout(resolve, demoDelayMs);

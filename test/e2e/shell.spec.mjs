@@ -246,6 +246,21 @@ test('the owner cancels a running task and a chat answer', async ({ page }) => {
   await expect(page.getByLabel('Wiadomość', { exact: true })).toBeEnabled();
 });
 
+test('a thinking model shows the stage with a running timer, then the answer', async ({ page }) => {
+  await page.goto('/');
+  const start = page.getByRole('region', { name: 'Nowy czat' });
+  await start.getByLabel('Agent', { exact: true }).selectOption('demo');
+  await start.getByLabel('Pierwsza wiadomość').fill('pomyśl i odpowiedz');
+  await start.getByLabel('Pierwsza wiadomość').press('Enter');
+  await expect(page).toHaveURL(/#\/czaty\//);
+  const answer = page.getByRole('list', { name: 'Wiadomości' }).getByRole('article', { name: 'Odpowiedź: Provider testowy' });
+  await expect(answer.getByText(/^Model myśli… · \d+ s$/)).toBeVisible();
+  await expect(answer).toContainText('Symulowana odpowiedź na: pomyśl i odpowiedz');
+  await expect(answer).not.toContainText('Model myśli');
+  await answer.getByText('Kroki i użycie').click();
+  await expect(answer).toContainText(/Model myślał \d+(\.\d+)? s, teraz pisze odpowiedź\./);
+});
+
 test('start page shows errors with a retry and unknown run states', async ({ page }) => {
   let failing = true;
   await page.route('**/api/v1/workspaces', (route) => (failing ? route.abort() : route.fallback()));

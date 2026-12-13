@@ -3,10 +3,11 @@
 // - no-usage:latest    answers without usage counters
 // - slow:latest        sends one chunk and then waits until the client disconnects
 // - broken:latest      sends one chunk and closes the connection without `done`
+// - thinker:latest     streams reasoning (`message.thinking`) for over a second, then the answer
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
-const models = ['demo-model:latest', 'no-usage:latest', 'slow:latest', 'broken:latest'];
+const models = ['demo-model:latest', 'no-usage:latest', 'slow:latest', 'broken:latest', 'thinker:latest'];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function startFakeOllama(port = 0) {
@@ -37,6 +38,12 @@ export function startFakeOllama(port = 0) {
         response.write(chunk('Zaczynam… '));
         await new Promise((resolve) => response.once('close', resolve));
         return;
+      }
+      if (model === 'thinker:latest') {
+        for (const thinking of ['Użytkownik ', 'pyta, ', 'odpowiem.']) {
+          response.write(line({ model, created_at: new Date().toISOString(), message: { role: 'assistant', content: '', thinking }, done: false }));
+          await sleep(600);
+        }
       }
       if (model === 'broken:latest') {
         response.write(chunk('Niepełna '));
