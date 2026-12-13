@@ -2,7 +2,17 @@
 
 ## Stan projektu
 
-**Foundation · przed MVP.** Projekt jest na etapie budowy podstaw technicznych. Interfejs w trybie demonstracyjnym pozwala dodać projekt, uruchomić zadanie na providerze testowym i śledzić jego zdarzenia. Prawdziwi providerzy nie są jeszcze podłączeni. Pod spodem działają SQLite, lokalne API i trwała kolejka zadań.
+**Przed MVP.** Interfejs pozwala dodać lokalny projekt, uruchomić zadanie i śledzić jego zdarzenia oraz użycie. Podłączeni są providerzy Ollama (lokalnie), Codex i Claude Code, oba w profilu tylko do odczytu katalogu projektu, oraz provider testowy. Pod spodem działają SQLite, lokalne API na loopback i trwała kolejka zadań.
+
+AICC to narzędzie na własny użytek: działa lokalnie i nie jest hostowane. Kod jest publiczny do wglądu.
+
+## Claude Code i Codex na własnych kontach
+
+AICC uruchamia Claude Code i Codex zainstalowane przez użytkownika. **Logujesz się sam**, w samym narzędziu (`claude auth login`, logowanie w Codex). AICC nie obsługuje logowania, nie czyta, nie zapisuje i nie przekazuje danych logowania ani tokenów.
+
+- Claude Code działa na subskrypcji Claude, gdy jesteś w nim zalogowany. Run zużywa limit subskrypcji, a koszt pokazany po runie to wartość referencyjna, nie rozliczenie. `ANTHROPIC_API_KEY` z otoczenia AICC nie trafia wtedy do Claude Code.
+- Bez logowania, albo z `AICC_CLAUDE_AUTH=api-key`, Claude Code używa klucza `ANTHROPIC_API_KEY` i limitu kosztu `AICC_CLAUDE_MAX_BUDGET_USD` (domyślnie 1 USD).
+- W obu trybach run nie ładuje hooków, wtyczek, serwerów MCP, skilli ani CLAUDE.md z Twoich ustawień. Jeśli Claude Code zgłosi którekolwiek z nich, AICC zatrzymuje run.
 
 ## O projekcie
 

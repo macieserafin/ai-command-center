@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -134,6 +134,33 @@ test('a run on Claude Code reads the project and shows the cost as an estimate',
   await expect(page.getByText('Claude Code · sonnet').first()).toBeVisible();
   await expect(page.getByRole('list', { name: 'Oś zdarzeń' })).toContainText('Narzędzie Read: README.md');
   await expect(page.getByText('0.0042 USD · estymacja providera, nie rozliczenie')).toBeVisible();
+});
+
+test('Claude Code runs on the subscription the owner signed in to, with the cost as a reference', async ({ page }) => {
+  // The fake CLI now reports a claude.ai login; the API key stays in AICC's environment.
+  const flags = join(process.env.AICC_E2E_CLAUDE_CONFIG, 'flags.json');
+  await writeFile(flags, JSON.stringify({ login: true, leaky: true }));
+  try {
+    await page.goto('/');
+    const claude = page.getByRole('region', { name: 'Providerzy' }).getByRole('listitem', { name: 'Claude Code' });
+    await expect(claude).toContainText('Tryb: Subskrypcja Claude');
+    await expect(claude).toContainText('Logujesz się sam w Claude Code, na własny użytek');
+    await expect(claude).toContainText('zużywają limit subskrypcji Claude');
+
+    await page.goto('/#/projekty');
+    await page.getByRole('link', { name: 'Projekt E2E' }).click();
+    await page.getByLabel('Provider').selectOption('claude');
+    await expect(page.getByText('zużywa jej limit')).toBeVisible();
+    await page.getByLabel('Zadanie').fill('opisz projekt');
+    await page.getByRole('button', { name: 'Uruchom' }).click();
+    await expect(page).toHaveURL(/#\/runy\//);
+    await expect(page.getByText('Run zakończony. Historia jest kompletna.')).toBeVisible();
+    await expect(page.getByRole('list', { name: 'Oś zdarzeń' })).toContainText('Tryb: Subskrypcja Claude');
+    await expect(page.getByText('0.0042 USD · wartość referencyjna, nie koszt: run zużył limit subskrypcji')).toBeVisible();
+    await expect(page.getByText('owner@example.com')).toHaveCount(0);
+  } finally {
+    await rm(flags, { force: true });
+  }
 });
 
 test('overview shows errors with a retry and unknown run states', async ({ page }) => {
