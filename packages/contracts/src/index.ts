@@ -4,6 +4,7 @@ export const WORKSPACES_PATH = '/api/v1/workspaces';
 export const RUNS_PATH = '/api/v1/runs';
 export const PROVIDERS_PATH = '/api/v1/providers';
 export const CONVERSATIONS_PATH = '/api/v1/conversations';
+export const SETTINGS_PATH = '/api/v1/settings';
 /** Longest message or task text accepted by the API. */
 export const MAXIMUM_PROMPT_LENGTH = 16_000;
 
@@ -151,6 +152,24 @@ export interface HistoryMessage {
   agent?: string;
   /** How that answer ended when it did not succeed. Assistant messages only. */
   status?: 'failed' | 'interrupted';
+}
+
+/** Read-only configuration of this AICC instance. Each value is set through the environment variable named. */
+export interface AppSettings {
+  /** AICC_DATA_DIR */
+  databaseFile: string;
+  /** AICC_OLLAMA_HOST */
+  ollamaHost: string;
+  /** AICC_CODEX_PATH or discovery; null when Codex is not found. */
+  codexPath: string | null;
+  /** AICC_CLAUDE_PATH or discovery; null when Claude Code is not found. */
+  claudePath: string | null;
+  /** AICC_CLAUDE_AUTH; null means automatic (subscription when signed in). */
+  claudeAuth: string | null;
+  /** AICC_CLAUDE_MAX_BUDGET_USD */
+  claudeBudgetUsd: number;
+  /** AICC_OLLAMA_TIMEOUT_MS, AICC_CODEX_TIMEOUT_MS, AICC_CLAUDE_TIMEOUT_MS */
+  timeoutsMs: { ollama: number; codex: number; claude: number };
 }
 
 export interface WorkerInput {

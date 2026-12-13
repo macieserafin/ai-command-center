@@ -1,4 +1,5 @@
-import { CONTROL_PLANE_HEALTH, HEALTH_PATH } from '@aicc/contracts';
+import { CONTROL_PLANE_HEALTH, HEALTH_PATH, SETTINGS_PATH } from '@aicc/contracts';
+import type { AppSettings } from '@aicc/contracts';
 import { createConversationStore, createRunStore, createWorkspaceStore, openDatabase } from '@aicc/storage';
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
@@ -58,17 +59,30 @@ export function createApp(databaseFile = getDatabaseFile(), options: AppOptions 
   registerRunRoutes(app, runs, session);
   registerConversationRoutes(app, createConversationStore(database), session);
   registerProviderRoutes(app, session, { ollamaHost, codexExecutable, claudeExecutable, claudeBudgetUsd });
-  startRunner(app, runs, {
-    ollamaHost,
-    codexExecutable,
-    claudeExecutable,
-    claudeBudgetUsd,
-    maximumRunMs: {
-      demo: 15_000,
-      ollama: options.ollamaTimeoutMs ?? getOllamaTimeoutMs(),
-      codex: options.codexTimeoutMs ?? getCodexTimeoutMs(),
-      claude: options.claudeTimeoutMs ?? getClaudeTimeoutMs(),
-    },
+  const maximumRunMs = {
+    demo: 15_000,
+    ollama: options.ollamaTimeoutMs ?? getOllamaTimeoutMs(),
+    codex: options.codexTimeoutMs ?? getCodexTimeoutMs(),
+    claude: options.claudeTimeoutMs ?? getClaudeTimeoutMs(),
+  };
+  startRunner(app, runs, { ollamaHost, codexExecutable, claudeExecutable, claudeBudgetUsd, maximumRunMs });
+
+  app.get(SETTINGS_PATH, async (request, reply) => {
+    const blocked = session.accept(request, reply);
+    if (blocked) return blocked;
+    const found = (resolve: () => string | null) => {
+      try {
+        return resolve();
+      } catch {
+        return null;
+      }
+    };
+    const settings: AppSettings = {
+      databaseFile, ollamaHost, codexPath: found(codexExecutable), claudePath: found(claudeExecutable),
+      claudeAuth: process.env.AICC_CLAUDE_AUTH || null, claudeBudgetUsd,
+      timeoutsMs: { ollama: maximumRunMs.ollama, codex: maximumRunMs.codex, claude: maximumRunMs.claude },
+    };
+    return reply.header('Cache-Control', 'no-store').send(settings);
   });
 
   app.register(fastifyStatic, { root: webRoot });
