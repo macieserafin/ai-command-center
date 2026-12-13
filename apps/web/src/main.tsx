@@ -2,6 +2,7 @@ import { HEALTH_PATH, isControlPlaneHealth } from '@aicc/contracts';
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AGENT_NAMES, useChanges, useProviders } from './agents';
+import { chatName, ChatList, ChatView, listConversations, NewChat, startChat } from './chat';
 import { AddProjectDialog, Home, loadWorkspaces, openAddProject, ProjectView } from './projects';
 import type { ProjectTab } from './projects';
 import { useResource } from './resource';
@@ -14,6 +15,7 @@ type Route =
   | { view: 'home' }
   | { view: 'project'; id: string; tab: ProjectTab }
   | { view: 'run'; id: string }
+  | { view: 'chat'; id: string }
   | { view: 'settings' }
   | { view: 'missing' };
 
@@ -24,7 +26,9 @@ function parse(hash: string): Route {
   if (path === '/' || path === '/projekty') return { view: 'home' };
   if (path === '/ustawienia') return { view: 'settings' };
   const project = path.match(new RegExp(`^/projekty/${id}(/zadania|/czaty)?$`, 'i'));
-  if (project) return { view: 'project', id: project[1], tab: project[2] === '/czaty' ? 'czaty' : 'zadania' };
+  if (project) return { view: 'project', id: project[1], tab: project[2] === '/zadania' ? 'zadania' : 'czaty' };
+  const chat = path.match(new RegExp(`^/czaty/${id}$`, 'i'));
+  if (chat) return { view: 'chat', id: chat[1] };
   const run = path.match(new RegExp(`^/runy/${id}$`, 'i'));
   if (run) return { view: 'run', id: run[1] };
   return { view: 'missing' };
@@ -34,6 +38,7 @@ const titles: Record<Route['view'], string> = {
   home: 'Start',
   project: 'Projekt',
   run: 'Uruchomienie',
+  chat: 'Czat',
   settings: 'Ustawienia',
   missing: 'Nie znaleziono strony',
 };
@@ -75,6 +80,20 @@ function useServer(): 'checking' | 'online' | 'unavailable' {
 function Sidebar({ route }: { route: Route }) {
   const projects = useResource(loadWorkspaces, 'sidebar-projects');
   useChanges(projects.reload);
+  const chats = useResource(() => listConversations(), 'sidebar-chats');
+  useChanges(chats.reload);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const chatList = chats.resource.state === 'ready' ? chats.resource.data : [];
+  const currentChat = route.view === 'chat' ? chatList.find((chat) => chat.id === route.id) : undefined;
+  const currentProject = route.view === 'project' ? route.id : currentChat?.workspaceId;
+
+  function newChat() {
+    const workspaces = projects.resource.state === 'ready' ? projects.resource.data : [];
+    const target = currentProject ?? chatList[0]?.workspaceId ?? workspaces[0]?.id;
+    if (!target) openAddProject();
+    else void startChat(target).catch(() => undefined);
+  }
+
   const providers = useProviders();
   const server = useServer();
   const serverText = { checking: 'Sprawdzanie serwera…', online: 'Połączono z lokalnym serwerem', unavailable: 'Lokalny serwer jest niedostępny' }[server];
@@ -85,6 +104,9 @@ function Sidebar({ route }: { route: Route }) {
         <span className="brand-mark" aria-hidden="true">AI</span>
         <span className="label">AI Command Center</span>
       </a>
+      <button type="button" className="nav-item new-chat-button" onClick={newChat}>
+        <span className="nav-icon" aria-hidden="true">✎</span><span className="label">Nowy czat</span>
+      </button>
       <nav aria-label="Główna nawigacja">
         <p className="nav-section">
           <span>Projekty</span>
@@ -94,18 +116,45 @@ function Sidebar({ route }: { route: Route }) {
           {projects.resource.state === 'ready' && projects.resource.data.length === 0 && (
             <li><button type="button" className="nav-item" onClick={openAddProject}><span className="nav-icon">+</span><span className="label">Dodaj pierwszy projekt</span></button></li>
           )}
-          {projects.resource.state === 'ready' && projects.resource.data.map((workspace) => (
-            <li key={workspace.id}>
-              <a
-                className="nav-item"
-                href={`#/projekty/${workspace.id}`}
-                aria-current={route.view === 'project' && route.id === workspace.id ? 'page' : undefined}
-              >
-                <span className="nav-icon" aria-hidden="true">▸</span>
-                <span className="label">{workspace.name}</span>
-              </a>
-            </li>
-          ))}
+          {projects.resource.state === 'ready' && projects.resource.data.map((workspace) => {
+            const own = chatList.filter((chat) => chat.workspaceId === workspace.id);
+            const open = expanded[workspace.id] ?? (workspace.id === currentProject || own.length > 0);
+            return (
+              <li key={workspace.id}>
+                <span className="tree-row">
+                  <button
+                    type="button"
+                    className="icon-button twisty"
+                    aria-expanded={open}
+                    aria-label={`${open ? 'Zwiń' : 'Rozwiń'} czaty projektu ${workspace.name}`}
+                    onClick={() => setExpanded((current) => ({ ...current, [workspace.id]: !open }))}
+                  >{open ? '▾' : '▸'}</button>
+                  <a
+                    className="nav-item"
+                    href={`#/projekty/${workspace.id}`}
+                    aria-current={route.view === 'project' && route.id === workspace.id ? 'page' : undefined}
+                  >
+                    <span className="label">{workspace.name}</span>
+                  </a>
+                </span>
+                {open && (
+                  <ul className="tree" aria-label={`Czaty projektu ${workspace.name}`}>
+                    {own.slice(0, 8).map((chat) => (
+                      <li key={chat.id}>
+                        <a className="nav-item" href={`#/czaty/${chat.id}`} aria-current={route.view === 'chat' && route.id === chat.id ? 'page' : undefined}>
+                          <span className="label">{chatName(chat)}</span>
+                        </a>
+                      </li>
+                    ))}
+                    {own.length > 8 && <li><a className="nav-item small" href={`#/projekty/${workspace.id}`}><span className="label">Wszystkie czaty ({own.length})</span></a></li>}
+                    {own.length === 0 && (
+                      <li><button type="button" className="nav-item" onClick={() => void startChat(workspace.id).catch(() => undefined)}><span className="label">+ Nowy czat</span></button></li>
+                    )}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
         </ul>
       </nav>
       <div className="sidebar-footer">
@@ -153,10 +202,13 @@ function App() {
       <Sidebar route={route} />
       <PageTitle.Provider value={setCustom}>
       <main id="content">
-        <div className="page">
-          <h1 ref={heading} tabIndex={-1}>{title}</h1>
-          {route.view === 'home' && <Home />}
-          {route.view === 'project' && <ProjectView key={route.id} workspaceId={route.id} tab={route.tab} />}
+        <div className={route.view === 'chat' ? 'page page-chat' : 'page'}>
+          <h1 ref={heading} tabIndex={-1} className={route.view === 'home' ? 'visually-hidden' : undefined}>{title}</h1>
+          {route.view === 'home' && <Home><NewChat /></Home>}
+          {route.view === 'project' && (
+            <ProjectView key={route.id} workspaceId={route.id} tab={route.tab} chats={(workspace) => <ChatList workspace={workspace} />} />
+          )}
+          {route.view === 'chat' && <ChatView key={route.id} conversationId={route.id} />}
           {route.view === 'run' && <RunDetails key={route.id} runId={route.id} />}
           {route.view === 'settings' && <Settings />}
           {route.view === 'missing' && <p><a href="#/">Wróć do startu</a></p>}
