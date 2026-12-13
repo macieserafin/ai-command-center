@@ -11,6 +11,8 @@ const workerEntry = fileURLToPath(new URL('../../worker/dist/run.js', import.met
 const leaseMs = 10_000;
 /** How long a run may stay in `cancelling` before AICC stops waiting for the agent's confirmation. */
 const cancelGraceMs = 15_000;
+/** POSIX: SIGKILL for a worker that has not exited this long after SIGTERM. */
+const workerKillMs = 15_000;
 const maximumMessage = 4096;
 
 export interface RunnerOptions {
@@ -43,7 +45,8 @@ function isWorkerOutput(value: unknown): value is WorkerOutput {
 /**
  * Stops a worker and every agent process under it. On Windows `kill()` terminates the worker at once, so its
  * own cleanup never runs: the whole tree goes with `taskkill /T`. On POSIX SIGTERM lets the worker stop its
- * agent first, with SIGKILL as the fallback.
+ * agent first (an agent gets up to 5 s to confirm an interrupt, then its process group is killed); SIGKILL is
+ * only the fallback for a worker that hangs, late enough not to cut that cleanup short.
  */
 function stopWorker(child: ChildProcess): void {
   if (process.platform === 'win32') {
@@ -53,7 +56,7 @@ function stopWorker(child: ChildProcess): void {
   child.kill('SIGTERM');
   setTimeout(() => {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-  }, 5000).unref();
+  }, workerKillMs).unref();
 }
 
 export function startRunner(app: FastifyInstance, store: ReturnType<typeof createRunStore>, options: RunnerOptions): void {

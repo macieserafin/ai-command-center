@@ -190,7 +190,7 @@ const alive = (pid) => {
   }
 };
 
-test('a run over its time limit is interrupted and no agent process outlives it', { timeout: 30000 }, async (context) => {
+test('a run over its time limit is interrupted and no agent process outlives it', { timeout: 45000 }, async (context) => {
   const { run, until, directory } = await start(context, { codexExecutable: fakeCodex, codexTimeoutMs: 2000 });
   const home = join(directory, 'codex-home');
   await mkdir(home);
@@ -208,7 +208,8 @@ test('a run over its time limit is interrupted and no agent process outlives it'
   const done = await until(stuck.id, (current) => !active(current.status));
   assert.equal(done.status, 'interrupted');
   let gone = false;
-  for (let attempt = 0; attempt < 50 && !gone; attempt += 1) {
+  // The worker gives Codex up to 5 s to confirm the interrupt before it kills the process group.
+  for (let attempt = 0; attempt < 150 && !gone; attempt += 1) {
     await sleep(100);
     gone = !alive(grandchild);
   }
