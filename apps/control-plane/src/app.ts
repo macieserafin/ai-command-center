@@ -1,10 +1,11 @@
 import { CONTROL_PLANE_HEALTH, HEALTH_PATH } from '@aicc/contracts';
-import { createRunStore, createWorkspaceStore, openDatabase } from '@aicc/storage';
+import { createConversationStore, createRunStore, createWorkspaceStore, openDatabase } from '@aicc/storage';
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import { fileURLToPath } from 'node:url';
 import { getClaudeBudgetUsd, getClaudeTimeoutMs, getCodexTimeoutMs, getDatabaseFile, getOllamaTimeoutMs } from './config.js';
 import { ollamaHost as resolveOllamaHost, resolveClaudeExecutable, resolveCodexExecutable } from '@aicc/providers';
+import { registerConversationRoutes } from './conversation-routes.js';
 import { registerProviderRoutes } from './provider-routes.js';
 import { startRunner } from './runner.js';
 import { createLocalSession } from './local-session.js';
@@ -55,6 +56,7 @@ export function createApp(databaseFile = getDatabaseFile(), options: AppOptions 
   const runs = createRunStore(database);
   registerWorkspaceRoutes(app, createWorkspaceStore(database), session);
   registerRunRoutes(app, runs, session);
+  registerConversationRoutes(app, createConversationStore(database), session);
   registerProviderRoutes(app, session, { ollamaHost, codexExecutable, claudeExecutable, claudeBudgetUsd });
   startRunner(app, runs, {
     ollamaHost,

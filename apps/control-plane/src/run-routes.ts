@@ -1,4 +1,4 @@
-import { isFinishedRun, MODEL_PATTERN, PROVIDER_IDS, RUNS_PATH } from '@aicc/contracts';
+import { isFinishedRun, MAXIMUM_PROMPT_LENGTH, MODEL_PATTERN, PROVIDER_IDS, RUNS_PATH } from '@aicc/contracts';
 import type { StartRun } from '@aicc/contracts';
 import type { createRunStore } from '@aicc/storage';
 import type { FastifyInstance } from 'fastify';
@@ -30,7 +30,8 @@ export function registerRunRoutes(
         type: 'object', additionalProperties: false, required: ['workspaceId', 'prompt'],
         properties: {
           workspaceId: { type: 'string', pattern: idPattern.source },
-          prompt: { type: 'string', minLength: 1, maxLength: 2000 },
+          conversationId: { type: 'string', pattern: idPattern.source },
+          prompt: { type: 'string', minLength: 1, maxLength: MAXIMUM_PROMPT_LENGTH },
           provider: { type: 'string', enum: [...PROVIDER_IDS] },
           model: { type: 'string', pattern: MODEL_PATTERN },
         },
@@ -47,9 +48,11 @@ export function registerRunRoutes(
     const provider = request.body.provider ?? 'demo';
     const model = provider === 'demo' ? undefined : request.body.model;
     if (provider === 'ollama' && !model) return reply.code(400).send({ error: 'A model is required for this provider' });
-    const result = store.enqueue({ workspaceId: request.body.workspaceId, prompt, provider, model }, key, Date.now());
+    const { workspaceId, conversationId } = request.body;
+    const result = store.enqueue({ workspaceId, conversationId, prompt, provider, model }, key, Date.now());
     if (result.outcome === 'conflict') return reply.code(409).send({ error: 'Idempotency key already used' });
     if (result.outcome === 'missing-workspace') return reply.code(404).send({ error: 'Workspace not found' });
+    if (result.outcome === 'missing-conversation') return reply.code(404).send({ error: 'Chat not found in this workspace' });
     return reply.header('Cache-Control', 'no-store').code(result.outcome === 'created' ? 202 : 200).send(result.run);
   });
 

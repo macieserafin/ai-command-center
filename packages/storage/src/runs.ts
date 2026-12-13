@@ -7,10 +7,11 @@ type Row = Record<string, SQLOutputValue>;
 
 const nullableNumber = (value: SQLOutputValue) => (value === null ? null : Number(value));
 
-function runFrom(row: Row): Run {
+export function runFrom(row: Row): Run {
   return {
     id: String(row.id),
     workspaceId: String(row.workspace_id),
+    conversationId: row.conversation_id === null || row.conversation_id === undefined ? null : String(row.conversation_id),
     provider: row.provider as ProviderId,
     model: row.model === null ? null : String(row.model),
     status: row.status as Run['status'],
@@ -26,6 +27,12 @@ function runFrom(row: Row): Run {
         }
       : null,
   };
+}
+
+/** A chat title from its first message: one line, at most 60 characters. */
+export function chatTitle(prompt: string): string {
+  const line = prompt.replace(/\s+/g, ' ').trim();
+  return line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line;
 }
 
 export function createRunStore(db: DatabaseSync) {
@@ -64,20 +71,30 @@ export function createRunStore(db: DatabaseSync) {
       return transaction(() => {
         const existing = db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND idempotency_key = ?')
           .get(input.workspaceId, key);
+        const conversationId = input.conversationId ?? null;
         if (existing) {
           return existing.prompt === input.prompt && existing.provider === provider && existing.model === model
+            && (existing.conversation_id ?? null) === conversationId
             ? { outcome: 'existing' as const, run: runFrom(existing) }
             : { outcome: 'conflict' as const };
         }
         if (!db.prepare('SELECT 1 FROM workspaces WHERE id = ?').get(input.workspaceId)) {
           return { outcome: 'missing-workspace' as const };
         }
+        const chat = conversationId === null ? null : db.prepare('SELECT title FROM conversations WHERE id = ? AND workspace_id = ?')
+          .get(conversationId, input.workspaceId);
+        if (conversationId !== null && !chat) return { outcome: 'missing-conversation' as const };
         const run: Run = {
-          id: randomUUID(), workspaceId: input.workspaceId, provider, model, status: 'queued',
+          id: randomUUID(), workspaceId: input.workspaceId, conversationId, provider, model, status: 'queued',
           createdAt: new Date(now).toISOString(), usage: null,
         };
-        db.prepare('INSERT INTO runs (id, workspace_id, idempotency_key, prompt, status, created_at, provider, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(run.id, run.workspaceId, key, input.prompt, run.status, run.createdAt, provider, model);
+        db.prepare('INSERT INTO runs (id, workspace_id, idempotency_key, prompt, status, created_at, provider, model, conversation_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(run.id, run.workspaceId, key, input.prompt, run.status, run.createdAt, provider, model, conversationId);
+        if (chat) {
+          // The first message names an untitled chat.
+          const title = chat.title === '' ? chatTitle(input.prompt) : String(chat.title);
+          db.prepare('UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?').run(title, run.createdAt, conversationId);
+        }
         db.prepare('INSERT INTO run_jobs (run_id) VALUES (?)').run(run.id);
         const target = provider === 'demo' ? 'testowe' : `dla ${model ?? `${provider} (model domyślny)`}`;
         event(run.id, 'queued', `Zadanie ${target} dodano do kolejki.`, now);
@@ -85,8 +102,9 @@ export function createRunStore(db: DatabaseSync) {
       });
     },
 
+    /** Standalone tasks of a workspace; chat messages are read through their conversation. */
     list(workspaceId: string): Run[] {
-      return db.prepare('SELECT * FROM runs WHERE workspace_id = ? ORDER BY created_at DESC, id LIMIT 100')
+      return db.prepare('SELECT * FROM runs WHERE workspace_id = ? AND conversation_id IS NULL ORDER BY created_at DESC, id LIMIT 100')
         .all(workspaceId).map(runFrom);
     },
 
