@@ -129,6 +129,7 @@ test('a task on Codex works read-only in the project and shows commands and usag
   await expect(page.getByRole('list', { name: 'Oś zdarzeń' })).toContainText('Komenda w sandboxie: cat README.md');
   await expect(page.getByText('1234 ms')).toBeVisible();
   await expect(page.getByText('Codex (pomiar)')).toBeVisible();
+  await expect(page.getByText(/^\d+ min · po nim run jest przerywany$/)).toBeVisible();
 });
 
 test('a task on Claude Code reads the project and shows the cost as an estimate', async ({ page }) => {

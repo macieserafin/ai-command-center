@@ -1,6 +1,6 @@
 import { RUN_BILLING, SESSION_PATTERN, USAGE_SOURCES } from '@aicc/contracts';
 import type { ProviderId, WorkerInput, WorkerOutput } from '@aicc/contracts';
-import { claudeEnvironment, codexEnvironment } from '@aicc/providers';
+import { claudeEnvironment, codexEnvironment, killTree } from '@aicc/providers';
 import type { createRunStore } from '@aicc/storage';
 import type { FastifyInstance } from 'fastify';
 import { fork } from 'node:child_process';
@@ -11,6 +11,8 @@ const workerEntry = fileURLToPath(new URL('../../worker/dist/run.js', import.met
 const leaseMs = 10_000;
 /** How long a run may stay in `cancelling` before AICC stops waiting for the agent's confirmation. */
 const cancelGraceMs = 15_000;
+/** POSIX: SIGKILL for a worker that has not exited this long after SIGTERM. */
+const workerKillMs = 15_000;
 const maximumMessage = 4096;
 
 export interface RunnerOptions {
@@ -40,31 +42,57 @@ function isWorkerOutput(value: unknown): value is WorkerOutput {
     typeof output.message === 'string' && output.message.length <= maximumMessage;
 }
 
+/**
+ * Stops a worker and every agent process under it. On Windows `kill()` terminates the worker at once, so its
+ * own cleanup never runs: the whole tree goes with `taskkill /T`. On POSIX SIGTERM lets the worker stop its
+ * agent first (an agent gets up to 5 s to confirm an interrupt, then its process group is killed); SIGKILL is
+ * only the fallback for a worker that hangs, late enough not to cut that cleanup short.
+ */
+function stopWorker(child: ChildProcess): void {
+  if (process.platform === 'win32') {
+    killTree(child);
+    return;
+  }
+  child.kill('SIGTERM');
+  setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  }, workerKillMs).unref();
+}
+
 export function startRunner(app: FastifyInstance, store: ReturnType<typeof createRunStore>, options: RunnerOptions): void {
-  interface Active { child: ChildProcess; runId: string; token: string; deadline: number; provider: ProviderId; cancelSentAt?: number }
+  interface Active {
+    child: ChildProcess; runId: string; token: string; deadline: number; provider: ProviderId; cancelSentAt?: number;
+    /** Set once AICC has recorded the end and stopped the worker; it is only waited for after that. */
+    stopped?: boolean;
+  }
   const active = new Map<string, Active>();
   let timer: ReturnType<typeof setInterval> | undefined;
   let stopping = false;
 
+  /** Records how the run ended and stops its worker, once: a second SIGTERM would kill it mid-cleanup. */
+  function end(run: Active, message: string, now: number): void {
+    run.stopped = true;
+    store.complete(run.runId, run.token, 'interrupted', message, now);
+    stopWorker(run.child);
+  }
+
   function watch(run: Active, now: number): void {
+    if (run.stopped) return;
     if (run.cancelSentAt === undefined && store.cancelRequested(run.runId)) {
       run.cancelSentAt = now;
       run.child.send({ kind: 'cancel' }, () => undefined);
     }
     if (run.cancelSentAt !== undefined && now - run.cancelSentAt >= cancelGraceMs) {
-      store.complete(run.runId, run.token, 'interrupted', 'Agent nie potwierdził anulowania. AICC zatrzymało proces, stan tury jest nieznany.', now);
-      run.child.kill();
+      end(run, 'Agent nie potwierdził anulowania. AICC zatrzymało proces, stan tury jest nieznany.', now);
     } else if (now >= run.deadline) {
       const detail = run.provider === 'demo' ? '' : ' Połączenie z providerem przerwano, stan inferencji jest nieznany.';
-      store.complete(run.runId, run.token, 'interrupted', `Przekroczono czas wykonania.${detail}`, now);
-      run.child.kill();
+      end(run, `Przekroczono czas wykonania.${detail}`, now);
     } else if (!store.renew(run.runId, run.token, now, leaseMs)) {
-      store.complete(run.runId, run.token, 'interrupted', 'Utracono dzierżawę workera.', now);
-      run.child.kill();
+      end(run, 'Utracono dzierżawę workera.', now);
     }
   }
 
-  /** Agents with a free slot under their parallel limit. */
+  /** Agents with a free slot under their parallel limit. A stopped worker holds its slot until it exits. */
   function freeProviders(): ProviderId[] {
     const busy = (provider: ProviderId) => [...active.values()].filter((run) => run.provider === provider).length;
     return (Object.keys(options.parallel) as ProviderId[]).filter((provider) => busy(provider) < options.parallel[provider]);
@@ -152,7 +180,7 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
     child.send(input, (error) => {
       if (error && !stopping) {
         store.complete(claim.runId, claim.token, 'failed', 'Nie udało się przekazać zadania workerowi.', Date.now());
-        child.kill();
+        stopWorker(child);
       }
     });
   }
@@ -165,8 +193,8 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
     stopping = true;
     clearInterval(timer);
     for (const run of active.values()) {
-      store.complete(run.runId, run.token, 'interrupted', 'Control plane został zatrzymany.', Date.now());
-      run.child.kill();
+      if (run.stopped) continue;
+      end(run, 'Control plane został zatrzymany.', Date.now());
     }
   });
 }

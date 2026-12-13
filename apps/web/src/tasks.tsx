@@ -1,11 +1,12 @@
-import { cancelPath, MAXIMUM_PROMPT_LENGTH, RUNS_PATH, runEventsPath, runPath } from '@aicc/contracts';
-import type { Run, RunEvent, Workspace } from '@aicc/contracts';
+import { cancelPath, MAXIMUM_PROMPT_LENGTH, RUNS_PATH, runEventsPath, runPath, SETTINGS_PATH } from '@aicc/contracts';
+import type { AppSettings, Run, RunEvent, Workspace } from '@aicc/contracts';
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { AgentPicker, agentChoice, notifyChange, useAgentSelection, useChanges, useProviders } from './agents';
 import { api, openSession } from './api';
 import { ProviderBadge, UsageFacts } from './providers';
 import { Empty, ErrorNotice, Loading, useResource } from './resource';
+import { minutes } from './settings';
 import { formatTime, isActive, isKnownStatus, StatusBadge } from './status';
 
 export const pollMs = 1500;
@@ -194,6 +195,7 @@ export function CancelButton({ runId, label = 'Anuluj', onCancelled }: { runId: 
 export function RunDetails({ runId }: { runId: string }) {
   const { resource, reload } = useResource(() => api<Run>(runPath(runId)), `run-${runId}`);
   const { events, stream, retry } = useRunEvents(runId);
+  const settings = useResource(() => api<AppSettings>(SETTINGS_PATH), 'settings-limits');
 
   useEffect(() => {
     if (stream === 'closed') {
@@ -228,6 +230,9 @@ export function RunDetails({ runId }: { runId: string }) {
           <dt>Identyfikator</dt><dd><code>{run.id}</code></dd>
           <dt>Projekt</dt><dd><a href={`#/projekty/${run.workspaceId}`}>Otwórz projekt</a></dd>
           <UsageFacts run={run} />
+          {run.provider !== 'demo' && settings.resource.state === 'ready' && (
+            <><dt>Limit czasu</dt><dd>{minutes(settings.resource.data.timeoutsMs[run.provider])} · po nim run jest przerywany</dd></>
+          )}
         </dl>
         {status === 'interrupted' && (
           <p className="notice notice-warning">Run został przerwany bez potwierdzenia skutku. Nie jest ponawiany automatycznie.</p>

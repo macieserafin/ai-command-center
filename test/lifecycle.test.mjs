@@ -180,3 +180,38 @@ test('two Codex runs in two projects run at once, each in its own directory', { 
   for (const id of [a.id, b.id]) await call(cancelPath(id), { method: 'POST', body: '{}' });
   for (const id of [a.id, b.id]) assert.equal((await until(id, (current) => !active(current.status))).status, 'cancelled');
 });
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test('a run over its time limit is interrupted and no agent process outlives it', { timeout: 45000 }, async (context) => {
+  const { run, until, directory } = await start(context, { codexExecutable: fakeCodex, codexTimeoutMs: 2000 });
+  const home = join(directory, 'codex-home');
+  await mkdir(home);
+  const previous = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = home;
+  context.after(() => { if (previous === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previous; });
+  const stuck = await run('hang', { provider: 'codex' });
+  let grandchild;
+  for (let attempt = 0; attempt < 100 && !grandchild; attempt += 1) {
+    await sleep(100);
+    grandchild = (await readFile(join(home, 'state.jsonl'), 'utf8').catch(() => '')).split('\n').filter(Boolean)
+      .map((line) => JSON.parse(line)).find((entry) => entry.grandchild)?.grandchild;
+  }
+  assert.ok(grandchild, 'the fake started a child process');
+  const done = await until(stuck.id, (current) => !active(current.status));
+  assert.equal(done.status, 'interrupted');
+  let gone = false;
+  // The worker gives Codex up to 5 s to confirm the interrupt before it kills the process group.
+  for (let attempt = 0; attempt < 150 && !gone; attempt += 1) {
+    await sleep(100);
+    gone = !alive(grandchild);
+  }
+  assert.ok(gone, 'the agent and its children are gone after the time limit');
+});

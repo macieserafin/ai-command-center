@@ -2,7 +2,8 @@ import type { WorkerInput, WorkerOutput } from '@aicc/contracts';
 import { chatPrompt, runClaudeTurn, runCodexTurn, runOllamaChat } from '@aicc/providers';
 
 const controller = new AbortController();
-process.once('SIGTERM', () => controller.abort());
+// Every SIGTERM only asks to stop: the default action would kill the worker before it stops its agent.
+process.on('SIGTERM', () => controller.abort());
 process.once('disconnect', () => {
   controller.abort();
   process.exit();
