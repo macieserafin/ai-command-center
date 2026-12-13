@@ -36,7 +36,7 @@ async function start(context, options = {}) {
 async function settle(call, conversationId) {
   for (let attempt = 0; attempt < 150; attempt += 1) {
     const detail = (await call(`${CONVERSATIONS_PATH}/${conversationId}`)).body;
-    if (detail.messages.every((message) => !['queued', 'running'].includes(message.run.status))) return detail;
+    if (detail.messages.every((message) => !['queued', 'running', 'cancelling'].includes(message.run.status))) return detail;
     await sleep(50);
   }
   throw new Error('chat did not settle');

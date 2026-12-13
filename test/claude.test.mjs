@@ -195,8 +195,8 @@ test('cancel ends every process; a lost process is interrupted, one that never s
   assert.ok(grandchild, 'the fake started a child process');
   controller.abort();
   const cancelled = await running;
-  assert.equal(cancelled.at(-1).kind, 'interrupted');
-  assert.match(cancelled.at(-1).message, /Stan tury jest nieznany/);
+  assert.equal(cancelled.at(-1).kind, 'cancelled');
+  assert.match(cancelled.at(-1).message, /Proces Claude Code zatrzymany/);
   await sleep(200);
   assert.equal(alive(grandchild), false, 'no process outlives the run');
 
@@ -230,7 +230,7 @@ test('control plane runs a Claude task with the key from its environment and nev
     let current;
     for (let attempt = 0; attempt < 100; attempt += 1) {
       current = await (await fetch(new URL(`${RUNS_PATH}/${run.id}`, origin), { headers: { cookie } })).json();
-      if (!['queued', 'running'].includes(current.status)) break;
+      if (!['queued', 'running', 'cancelling'].includes(current.status)) break;
       await sleep(100);
     }
     assert.equal(current.status, 'succeeded');
@@ -250,7 +250,7 @@ test('control plane runs a Claude task with the key from its environment and nev
     })).json();
     for (let attempt = 0; attempt < 100; attempt += 1) {
       current = await (await fetch(new URL(`${RUNS_PATH}/${second.id}`, origin), { headers: { cookie } })).json();
-      if (!['queued', 'running'].includes(current.status)) break;
+      if (!['queued', 'running', 'cancelling'].includes(current.status)) break;
       await sleep(100);
     }
     assert.equal(current.status, 'succeeded');

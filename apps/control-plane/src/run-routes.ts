@@ -64,6 +64,16 @@ export function registerRunRoutes(
     return reply.header('Cache-Control', 'no-store').send(run);
   });
 
+  app.post<{ Params: { runId: string } }>(`${RUNS_PATH}/:runId/cancel`, async (request, reply) => {
+    const blocked = checkMutationOrigin(request, reply) ?? session.accept(request, reply);
+    if (blocked) return blocked;
+    if (!idPattern.test(request.params.runId)) return reply.code(404).send({ error: 'Run not found' });
+    const result = store.cancel(request.params.runId, Date.now());
+    if (result.outcome === 'missing') return reply.code(404).send({ error: 'Run not found' });
+    if (result.outcome === 'finished') return reply.code(409).send({ error: 'Run already finished', run: result.run });
+    return reply.header('Cache-Control', 'no-store').code(202).send(result.run);
+  });
+
   app.get<{ Params: { runId: string } }>(`${RUNS_PATH}/:runId/events`, async (request, reply) => {
     const blocked = session.accept(request, reply);
     if (blocked) return blocked;

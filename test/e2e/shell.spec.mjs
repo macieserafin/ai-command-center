@@ -220,6 +220,31 @@ test('a chat starts on the start page and keeps the conversation when the agent 
   await expect(page.getByRole('list', { name: 'Lista czatów' })).toHaveCount(0);
 });
 
+test('the owner cancels a running task and a chat answer', async ({ page }) => {
+  await openTasks(page);
+  await page.getByLabel('Agent', { exact: true }).selectOption('demo');
+  await page.getByLabel('Zadanie', { exact: true }).fill('odpowiadaj wolno');
+  await page.getByRole('button', { name: 'Uruchom' }).click();
+  await expect(page).toHaveURL(/#\/runy\//);
+  const head = page.getByRole('region', { name: /^Run / }).locator('.card-head');
+  await expect(head.getByText('W toku', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Anuluj' }).click();
+  await expect(head.getByText('Anulowany', { exact: true })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Oś zdarzeń' })).toContainText('Provider testowy zatrzymał się przed odpowiedzią.');
+
+  await page.goto('/');
+  const start = page.getByRole('region', { name: 'Nowy czat' });
+  await start.getByLabel('Agent', { exact: true }).selectOption('demo');
+  await start.getByLabel('Pierwsza wiadomość').fill('pisz wolno');
+  await start.getByLabel('Pierwsza wiadomość').press('Enter');
+  await expect(page).toHaveURL(/#\/czaty\//);
+  await expect(page.getByText('Provider testowy odebrał polecenie.')).toBeVisible();
+  await page.getByRole('button', { name: 'Zatrzymaj odpowiedź' }).click();
+  const answer = page.getByRole('list', { name: 'Wiadomości' }).getByRole('article', { name: 'Odpowiedź: Provider testowy' });
+  await expect(answer).toContainText('Anulowany');
+  await expect(page.getByLabel('Wiadomość', { exact: true })).toBeEnabled();
+});
+
 test('start page shows errors with a retry and unknown run states', async ({ page }) => {
   let failing = true;
   await page.route('**/api/v1/workspaces', (route) => (failing ? route.abort() : route.fallback()));

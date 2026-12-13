@@ -48,10 +48,23 @@ async function withResume(input: WorkerInput, emit: (output: WorkerOutput) => vo
   await turn(chatPrompt(input.history, input.prompt), null, emit);
 }
 
+/** The demo provider waits this long before answering when the prompt asks for it ("wolno"), so tests can cancel it. */
+const demoDelayMs = 30_000;
+
 async function run(input: WorkerInput): Promise<void> {
   if (input.provider === 'demo') {
     await send({ kind: 'log', message: 'Provider testowy odebrał polecenie.' });
     if (input.history.length > 0) await send({ kind: 'log', message: `Historia rozmowy: ${input.history.length} wiadomości.` });
+    if (input.prompt.includes('wolno')) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, demoDelayMs);
+        controller.signal.addEventListener('abort', () => { clearTimeout(timer); resolve(undefined); }, { once: true });
+      });
+      if (controller.signal.aborted) {
+        await send({ kind: 'cancelled', message: 'Anulowano. Provider testowy zatrzymał się przed odpowiedzią.' });
+        return;
+      }
+    }
     await send({ kind: 'output', message: `Symulowana odpowiedź na: ${input.prompt.slice(0, 200)}` });
     await send({ kind: 'result', message: `Symulacja zakończona (${input.prompt.length} znaków wejścia).` });
     return;
@@ -84,11 +97,18 @@ async function run(input: WorkerInput): Promise<void> {
   await Promise.all(outputs);
 }
 
-process.once('message', (input: unknown) => {
-  if (!valid(input) || !process.send) {
+let started = false;
+process.on('message', (message: unknown) => {
+  if (started) {
+    // After the input, the only message is a request to stop (IPC: Windows has no SIGTERM handler).
+    if (typeof message === 'object' && message !== null && (message as { kind?: unknown }).kind === 'cancel') controller.abort();
+    return;
+  }
+  started = true;
+  if (!valid(message) || !process.send) {
     process.exitCode = 1;
     process.disconnect?.();
     return;
   }
-  run(input).finally(() => process.disconnect?.());
+  run(message).finally(() => process.disconnect?.());
 });

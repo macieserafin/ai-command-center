@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 const workerEntry = fileURLToPath(new URL('../../worker/dist/run.js', import.meta.url));
 const leaseMs = 10_000;
+/** How long a run may stay in `cancelling` before AICC stops waiting for the agent's confirmation. */
+const cancelGraceMs = 15_000;
 const maximumMessage = 4096;
 
 export interface RunnerOptions {
@@ -32,12 +34,14 @@ function isWorkerOutput(value: unknown): value is WorkerOutput {
     return (USAGE_SOURCES as readonly unknown[]).includes(usage?.source) && field('inputTokens') && field('outputTokens') && field('inferenceMs') && estimate && billing;
   }
   if (output.kind === 'session') return typeof output.id === 'string' && SESSION_PATTERN.test(output.id);
-  return ['log', 'output', 'result', 'failed', 'interrupted'].includes(String(output.kind)) &&
+  return ['log', 'output', 'result', 'failed', 'cancelled', 'interrupted'].includes(String(output.kind)) &&
     typeof output.message === 'string' && output.message.length <= maximumMessage;
 }
 
 export function startRunner(app: FastifyInstance, store: ReturnType<typeof createRunStore>, options: RunnerOptions): void {
-  let active: { child: ChildProcess; runId: string; token: string; deadline: number; provider: ProviderId } | undefined;
+  let active: {
+    child: ChildProcess; runId: string; token: string; deadline: number; provider: ProviderId; cancelSentAt?: number;
+  } | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   let stopping = false;
 
@@ -45,7 +49,14 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
     if (stopping) return;
     const now = Date.now();
     if (active) {
-      if (now >= active.deadline) {
+      if (active.cancelSentAt === undefined && store.cancelRequested(active.runId)) {
+        active.cancelSentAt = now;
+        active.child.send({ kind: 'cancel' }, () => undefined);
+      }
+      if (active.cancelSentAt !== undefined && now - active.cancelSentAt >= cancelGraceMs) {
+        store.complete(active.runId, active.token, 'interrupted', 'Agent nie potwierdził anulowania. AICC zatrzymało proces, stan tury jest nieznany.', now);
+        active.child.kill();
+      } else if (now >= active.deadline) {
         const detail = active.provider === 'demo' ? '' : ' Połączenie z providerem przerwano, stan inferencji jest nieznany.';
         store.complete(active.runId, active.token, 'interrupted', `Przekroczono czas wykonania.${detail}`, now);
         active.child.kill();

@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const APPLICATION_ID = 0x41494343;
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 function pragmaInteger(db: DatabaseSync, pragma: 'application_id' | 'user_version'): number {
   return Number(db.prepare(`PRAGMA ${pragma}`).get()?.[pragma]);
@@ -172,6 +172,48 @@ function migrate(db: DatabaseSync): void {
       db.exec(`
         ALTER TABLE runs ADD COLUMN provider_session TEXT;
         PRAGMA user_version = 8;
+      `);
+    }
+    if (databaseVersion(db) === 8) {
+      // Cancellation statuses; SQLite cannot change a CHECK constraint in place.
+      db.exec(`
+        CREATE TABLE runs_v9 (
+          id TEXT PRIMARY KEY NOT NULL,
+          workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+          idempotency_key TEXT NOT NULL,
+          prompt TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'cancelling', 'succeeded', 'failed', 'cancelled', 'interrupted')),
+          created_at TEXT NOT NULL,
+          provider TEXT NOT NULL DEFAULT 'demo' CHECK (provider IN ('demo', 'ollama', 'codex', 'claude')),
+          model TEXT,
+          usage_source TEXT CHECK (usage_source IS NULL OR usage_source IN ('ollama', 'codex', 'claude')),
+          usage_input_tokens INTEGER,
+          usage_output_tokens INTEGER,
+          usage_inference_ms INTEGER,
+          usage_estimated_cost_usd REAL CHECK (usage_estimated_cost_usd IS NULL OR usage_estimated_cost_usd >= 0),
+          usage_billing TEXT CHECK (usage_billing IS NULL OR usage_billing IN ('api-key', 'subscription')),
+          conversation_id TEXT REFERENCES conversations(id),
+          provider_session TEXT,
+          UNIQUE (workspace_id, idempotency_key)
+        ) STRICT;
+        INSERT INTO runs_v9 SELECT id, workspace_id, idempotency_key, prompt, status, created_at, provider, model,
+          usage_source, usage_input_tokens, usage_output_tokens, usage_inference_ms, usage_estimated_cost_usd, usage_billing,
+          conversation_id, provider_session FROM runs;
+        DROP TABLE runs;
+        ALTER TABLE runs_v9 RENAME TO runs;
+        CREATE INDEX runs_by_conversation ON runs (conversation_id, created_at);
+        CREATE TABLE run_events_v9 (
+          id INTEGER PRIMARY KEY,
+          run_id TEXT NOT NULL REFERENCES runs(id),
+          kind TEXT NOT NULL CHECK (kind IN ('queued', 'running', 'cancelling', 'log', 'output', 'succeeded', 'failed', 'cancelled', 'interrupted')),
+          message TEXT NOT NULL,
+          at TEXT NOT NULL
+        ) STRICT;
+        INSERT INTO run_events_v9 (id, run_id, kind, message, at) SELECT id, run_id, kind, message, at FROM run_events;
+        DROP TABLE run_events;
+        ALTER TABLE run_events_v9 RENAME TO run_events;
+        CREATE INDEX run_events_by_run ON run_events (run_id, id);
+        PRAGMA user_version = 9;
       `);
     }
     if (db.prepare('PRAGMA foreign_key_check').all().length > 0) throw new Error('AICC database has broken references');
