@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../apps/control-plane/dist/app.js';
-import { CONVERSATIONS_PATH, RUNS_PATH, SESSION_PATH, WORKSPACES_PATH } from '../packages/contracts/dist/index.js';
+import { CONVERSATIONS_PATH, RUNS_PATH, SESSION_PATH, SETTINGS_PATH, WORKSPACES_PATH } from '../packages/contracts/dist/index.js';
 import { chatPrompt } from '../packages/providers/dist/index.js';
 import { chatTitle, createConversationStore, createRunStore, HISTORY_LIMIT, openDatabase } from '../packages/storage/dist/index.js';
 import { fileURLToPath } from 'node:url';
@@ -187,4 +187,20 @@ test('the oldest exchanges are dropped, with a note, when the history is over th
   assert.equal(history.length, 3);
   assert.match(history[0].text, /pominięto 1 najstarszych wymian/);
   assert.deepEqual(history.slice(1).map((message) => message.role === 'user' ? message.text : message.text.length), ['drugie', HISTORY_LIMIT / 2]);
+});
+
+test('settings report the configuration without secrets', { timeout: 15000 }, async (context) => {
+  const previous = process.env.ANTHROPIC_API_KEY;
+  process.env.ANTHROPIC_API_KEY = 'sk-ant-settings-fixture';
+  context.after(() => {
+    if (previous === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = previous;
+  });
+  const { call, directory } = await start(context, { claudeBudgetUsd: 0.75 });
+  const settings = await call(SETTINGS_PATH);
+  assert.equal(settings.status, 200);
+  assert.equal(settings.body.databaseFile, join(directory, 'aicc.sqlite'));
+  assert.equal(settings.body.claudeBudgetUsd, 0.75);
+  assert.equal(settings.body.codexPath, null);
+  assert.equal(JSON.stringify(settings.body).includes('sk-ant'), false);
 });

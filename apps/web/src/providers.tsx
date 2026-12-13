@@ -1,18 +1,12 @@
-import { PROVIDERS_PATH } from '@aicc/contracts';
-import type { ProviderStatus, Run, RunUsage } from '@aicc/contracts';
-import { api } from './api';
-import { Empty, ErrorNotice, Loading, useResource } from './resource';
+import type { Run, RunUsage } from '@aicc/contracts';
 import { formatTime } from './status';
 
-export function loadProviders() {
-  return api<ProviderStatus[]>(PROVIDERS_PATH);
-}
-
-const stateText: Record<ProviderStatus['state'], string> = {
+export const stateText: Record<string, string> = {
   available: 'Dostępny',
   unavailable: 'Niedostępny',
   error: 'Błąd',
 };
+export { formatTime };
 
 export function ProviderBadge({ provider, model }: Pick<Run, 'provider' | 'model'>) {
   if (provider === 'demo') return <span className="tag tag-demo">Demo · provider testowy</span>;
@@ -20,46 +14,6 @@ export function ProviderBadge({ provider, model }: Pick<Run, 'provider' | 'model
   const name = names[provider] ?? 'Nieznany provider';
   const fallback = provider === 'codex' || provider === 'claude' ? ' · model domyślny' : '';
   return <span className="tag">{name}{model ? ` · ${model}` : fallback}</span>;
-}
-
-export function ProviderCards() {
-  const { resource, reload } = useResource(loadProviders, 'providers');
-  return (
-    <section className="card" aria-labelledby="providers-heading">
-      <h2 id="providers-heading">Providerzy</h2>
-      {resource.state === 'loading' && <Loading label="Sprawdzanie providerów…" />}
-      {resource.state === 'error' && <ErrorNotice message={resource.message} onRetry={reload} />}
-      {resource.state === 'ready' && resource.data.length === 0 && <Empty><p>Brak skonfigurowanych providerów.</p></Empty>}
-      {resource.state === 'ready' && resource.data.length > 0 && (
-        <>
-          <ul className="providers">
-            {resource.data.map((provider) => (
-              <li key={provider.id} className="provider" aria-label={provider.name}>
-                <p className="provider-name">
-                  <strong>{provider.name}</strong>
-                  {provider.demo && <span className="tag tag-demo">Demo</span>}
-                  <span className={`status provider-${provider.state}`}>{stateText[provider.state] ?? 'Nieznany'}</span>
-                </p>
-                {(provider.mode || provider.profile) && (
-                  <p className="muted small">
-                    {[provider.mode && `Tryb: ${provider.mode}`, provider.profile && `Profil: ${provider.profile}`].filter(Boolean).join(' · ')}
-                  </p>
-                )}
-                <p className="muted">{provider.detail}</p>
-                {provider.models.length > 0 && (
-                  <p className="muted">Modele: {provider.models.map((model) => model.name).join(', ')}</p>
-                )}
-                <p className="muted small">
-                  {provider.version ? `Wersja ${provider.version} · ` : ''}Sprawdzono {formatTime(provider.checkedAt)}
-                </p>
-              </li>
-            ))}
-          </ul>
-          <button type="button" onClick={reload}>Sprawdź ponownie</button>
-        </>
-      )}
-    </section>
-  );
 }
 
 function amount(value: number | null, unit = ''): string {
