@@ -252,7 +252,7 @@ export function Project({ workspaceId }: { workspaceId: string }) {
             <option value="demo">Demo · provider testowy</option>
             <option value="ollama">Ollama (lokalnie)</option>
             <option value="codex">Codex · tylko odczyt projektu</option>
-            <option value="claude">Claude Code · tylko odczyt projektu (klucz API)</option>
+            <option value="claude">Claude Code · tylko odczyt projektu</option>
           </select>
           {provider === 'demo' && (
             <p className="demo-banner" role="note">
@@ -267,8 +267,10 @@ export function Project({ workspaceId }: { workspaceId: string }) {
           )}
           {provider === 'claude' && (
             <p className="muted" role="note">
-              Claude Code czyta pliki projektu (Read, Grep, Glob) bez poleceń, zapisu i MCP. Rozlicza się z klucza API,
-              a każdy run ma limit kosztu podany na karcie providera.
+              Claude Code czyta pliki projektu (Read, Grep, Glob) bez poleceń, zapisu, MCP, wtyczek i hooków.{' '}
+              {status?.mode === 'Subskrypcja Claude'
+                ? 'Działa na Twojej subskrypcji Claude, w którą logujesz się sam w Claude Code, i zużywa jej limit.'
+                : 'Rozlicza się z klucza API, a każdy run ma limit kosztu podany na karcie providera.'}
             </p>
           )}
           {provider !== 'demo' && (

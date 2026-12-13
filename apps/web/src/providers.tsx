@@ -66,6 +66,14 @@ function amount(value: number | null, unit = ''): string {
   return value === null ? 'nieznane' : `${value.toLocaleString('pl-PL')}${unit}`;
 }
 
+function cost(usage: RunUsage): string {
+  if (usage.estimatedCostUsd === null) return usage.billing === 'subscription' ? 'nie dotyczy · run zużył limit subskrypcji' : 'nieznany';
+  const value = `${usage.estimatedCostUsd.toFixed(4)} USD`;
+  return usage.billing === 'subscription'
+    ? `${value} · wartość referencyjna, nie koszt: run zużył limit subskrypcji`
+    : `${value} · estymacja providera, nie rozliczenie`;
+}
+
 const sourceName: Record<string, string> = { ollama: 'Ollama', codex: 'Codex', claude: 'Claude Code' };
 
 export function UsageFacts({ run }: { run: Run }) {
@@ -78,7 +86,7 @@ export function UsageFacts({ run }: { run: Run }) {
       <dt>Tokeny wyjścia</dt><dd>{amount(usage.outputTokens)}</dd>
       <dt>{usage.source === 'ollama' ? 'Czas inferencji' : 'Czas tury'}</dt><dd>{amount(usage.inferenceMs, ' ms')}</dd>
       <dt>Źródło pomiaru</dt><dd>{sourceName[usage.source] ?? 'Nieznane'} (pomiar)</dd>
-      <dt>Koszt</dt><dd>{usage.estimatedCostUsd === null ? 'nieznany' : `${usage.estimatedCostUsd.toFixed(4)} USD · estymacja providera, nie rozliczenie`}</dd>
+      <dt>Koszt</dt><dd>{cost(usage)}</dd>
     </>
   );
 }
