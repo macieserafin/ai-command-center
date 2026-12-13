@@ -2,9 +2,15 @@
 
 ## Stan projektu
 
-**Przed MVP.** Interfejs pozwala dodać lokalny projekt, uruchomić zadanie i śledzić jego zdarzenia oraz użycie. Podłączeni są providerzy Ollama (lokalnie), Codex i Claude Code, oba w profilu tylko do odczytu katalogu projektu, oraz provider testowy. Pod spodem działają SQLite, lokalne API na loopback i trwała kolejka zadań.
+**Przed MVP.** Interfejs pozwala dodać lokalny projekt, rozmawiać z agentami w czatach, uruchamiać pojedyncze zadania i śledzić ich zdarzenia oraz użycie. Podłączeni są providerzy Ollama (lokalnie), Codex i Claude Code, oba w profilu tylko do odczytu katalogu projektu, oraz provider testowy. Pod spodem działają SQLite, lokalne API na loopback i trwała kolejka zadań.
 
 AICC to narzędzie na własny użytek: działa lokalnie i nie jest hostowane. Kod jest publiczny do wglądu.
+
+## Czaty i zadania
+
+- **Czat** należy do projektu. Agenta i model wybierasz przy każdej wiadomości. Gdy odpowiada ten sam agent co poprzednio, AICC wznawia jego własną sesję (Claude Code: `--resume`, Codex: `thread/resume`), więc agent pamięta swoje wcześniejsze kroki. Po zmianie agenta nowy agent dostaje całą dotychczasową rozmowę jako historię. Gdy sesji nie da się wznowić, AICC zaczyna nową z historią.
+- **Zadanie** to jedno polecenie bez historii, w zakładce Zadania projektu.
+- Ustawienia pokazują stan agentów, instrukcje podłączenia i bieżącą konfigurację.
 
 ## Claude Code i Codex na własnych kontach
 
