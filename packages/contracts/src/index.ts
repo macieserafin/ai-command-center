@@ -47,7 +47,14 @@ export interface RunUsage {
   inferenceMs: number | null;
   /** The provider's own cost estimate in USD (e.g. Claude Code `total_cost_usd`). Never a billed cost. */
   estimatedCostUsd: number | null;
+  /**
+   * What the run draws on: an API key (pay per use) or a subscription limit, where the cost estimate is
+   * only a reference value. null when unknown.
+   */
+  billing: RunBilling | null;
 }
+export const RUN_BILLING = ['api-key', 'subscription'] as const;
+export type RunBilling = (typeof RUN_BILLING)[number];
 
 export interface Run {
   id: string;

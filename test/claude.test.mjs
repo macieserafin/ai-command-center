@@ -82,7 +82,7 @@ test('a turn streams the answer, logs read tools and reports usage with a cost e
   assert.equal(answer(outputs), 'Sprawdzam plik.\n\nREADME opisuje projekt.');
   assert.ok(outputs.some((output) => output.kind === 'log' && output.message === 'Narzędzie Read: README.md'));
   assert.deepEqual(outputs.find((output) => output.kind === 'usage').usage, {
-    source: 'claude', inputTokens: 150, outputTokens: 40, inferenceMs: 2500, estimatedCostUsd: 0.0042,
+    source: 'claude', inputTokens: 150, outputTokens: 40, inferenceMs: 2500, estimatedCostUsd: 0.0042, billing: 'api-key',
   });
   assert.equal(outputs.at(-1).kind, 'result');
   assert.equal(JSON.stringify(outputs).includes(key), false);

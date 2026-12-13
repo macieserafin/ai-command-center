@@ -1,4 +1,4 @@
-import { USAGE_SOURCES } from '@aicc/contracts';
+import { RUN_BILLING, USAGE_SOURCES } from '@aicc/contracts';
 import type { ProviderId, WorkerInput, WorkerOutput } from '@aicc/contracts';
 import { claudeEnvironment, codexEnvironment } from '@aicc/providers';
 import type { createRunStore } from '@aicc/storage';
@@ -28,7 +28,8 @@ function isWorkerOutput(value: unknown): value is WorkerOutput {
     const field = (name: string) => usage?.[name] === null || (typeof usage?.[name] === 'number' && Number.isSafeInteger(usage[name]) && Number(usage[name]) >= 0);
     const cost = usage?.estimatedCostUsd;
     const estimate = cost === null || (typeof cost === 'number' && Number.isFinite(cost) && cost >= 0);
-    return (USAGE_SOURCES as readonly unknown[]).includes(usage?.source) && field('inputTokens') && field('outputTokens') && field('inferenceMs') && estimate;
+    const billing = usage?.billing === null || (RUN_BILLING as readonly unknown[]).includes(usage?.billing);
+    return (USAGE_SOURCES as readonly unknown[]).includes(usage?.source) && field('inputTokens') && field('outputTokens') && field('inferenceMs') && estimate && billing;
   }
   return ['log', 'output', 'result', 'failed', 'interrupted'].includes(String(output.kind)) &&
     typeof output.message === 'string' && output.message.length <= maximumMessage;

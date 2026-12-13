@@ -1,4 +1,4 @@
-import { USAGE_SOURCES } from '@aicc/contracts';
+import { RUN_BILLING, USAGE_SOURCES } from '@aicc/contracts';
 import type { FinishedRunStatus, ProviderId, Run, RunEvent, RunUsage, StartRun } from '@aicc/contracts';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
@@ -22,6 +22,7 @@ function runFrom(row: Row): Run {
           outputTokens: nullableNumber(row.usage_output_tokens),
           inferenceMs: nullableNumber(row.usage_inference_ms),
           estimatedCostUsd: nullableNumber(row.usage_estimated_cost_usd),
+          billing: (RUN_BILLING as readonly SQLOutputValue[]).includes(row.usage_billing) ? row.usage_billing as RunUsage['billing'] : null,
         }
       : null,
   };
@@ -135,8 +136,8 @@ export function createRunStore(db: DatabaseSync) {
       return transaction(() => {
         if (!jobOwned.get(runId, token, now)) return false;
         db.prepare(`UPDATE runs SET usage_source = ?, usage_input_tokens = ?, usage_output_tokens = ?, usage_inference_ms = ?,
-          usage_estimated_cost_usd = ? WHERE id = ?`)
-          .run(usage.source, usage.inputTokens, usage.outputTokens, usage.inferenceMs, usage.estimatedCostUsd, runId);
+          usage_estimated_cost_usd = ?, usage_billing = ? WHERE id = ?`)
+          .run(usage.source, usage.inputTokens, usage.outputTokens, usage.inferenceMs, usage.estimatedCostUsd, usage.billing, runId);
         return true;
       });
     },

@@ -117,7 +117,7 @@ test('v1 workspace survives migration and only the active lease holder can finis
   second = openDatabase(filename);
   const owner = createRunStore(first);
   const rival = createRunStore(second);
-  assert.equal(first.prepare('PRAGMA user_version').get().user_version, 5);
+  assert.equal(first.prepare('PRAGMA user_version').get().user_version, 6);
   const queued = owner.enqueue({ workspaceId: 'saved', prompt: 'demo' }, 'persisted', 1000);
   assert.equal(queued.outcome, 'created');
 
@@ -147,13 +147,18 @@ test('a Claude run keeps the provider cost estimate apart from measured usage', 
   const claim = store.claim(1, 10_000);
   assert.equal(claim.provider, 'claude');
   assert.equal(claim.directory, directory);
-  const usage = { source: 'claude', inputTokens: 900, outputTokens: 120, inferenceMs: 3100, estimatedCostUsd: 0.0123 };
+  const usage = { source: 'claude', inputTokens: 900, outputTokens: 120, inferenceMs: 3100, estimatedCostUsd: 0.0123, billing: 'subscription' };
   assert.ok(store.recordUsage(claim.runId, claim.token, usage, 2));
   assert.deepEqual(store.get(claim.runId).usage, usage);
   assert.throws(
     () => db.prepare('UPDATE runs SET usage_estimated_cost_usd = -1 WHERE id = ?').run(claim.runId),
     /CHECK constraint failed/,
     'a negative estimate is rejected',
+  );
+  assert.throws(
+    () => db.prepare("UPDATE runs SET usage_billing = 'free' WHERE id = ?").run(claim.runId),
+    /CHECK constraint failed/,
+    'an unknown billing mode is rejected',
   );
   assert.equal(queued.outcome === undefined || queued.outcome === 'created', true);
 });
