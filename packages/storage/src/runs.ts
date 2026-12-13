@@ -140,7 +140,11 @@ export function createRunStore(db: DatabaseSync) {
       return row ? runFrom(row) : null;
     },
 
-    claim(now: number, leaseMs: number) {
+    /**
+     * Takes the oldest queued run of an agent that has a free slot. A chat message waits until every
+     * earlier message of its chat has finished, because it needs their answers as history.
+     */
+    claim(now: number, leaseMs: number, providers: readonly ProviderId[] = ['demo', 'ollama', 'codex', 'claude']) {
       return transaction(() => {
         const expired = db.prepare('SELECT run_id FROM run_jobs WHERE lease_until <= ? ORDER BY lease_until LIMIT 32').all(now);
         for (const row of expired) finish(String(row.run_id), 'interrupted', 'Wygasła dzierżawa workera.', now);
@@ -148,8 +152,14 @@ export function createRunStore(db: DatabaseSync) {
         const row = db.prepare(`
           SELECT runs.id, runs.prompt, runs.provider, runs.model, runs.conversation_id, runs.created_at, workspaces.directory FROM run_jobs
           JOIN runs ON runs.id = run_jobs.run_id JOIN workspaces ON workspaces.id = runs.workspace_id
-          WHERE run_jobs.token IS NULL ORDER BY runs.created_at, runs.id LIMIT 1
-        `).get();
+          WHERE run_jobs.token IS NULL AND runs.provider IN (SELECT value FROM json_each(?))
+            AND NOT EXISTS (
+              SELECT 1 FROM runs AS prior WHERE runs.conversation_id IS NOT NULL AND prior.conversation_id = runs.conversation_id
+                AND prior.status IN ('queued', 'running', 'cancelling')
+                AND (prior.created_at < runs.created_at OR (prior.created_at = runs.created_at AND prior.id < runs.id))
+            )
+          ORDER BY runs.created_at, runs.id LIMIT 1
+        `).get(JSON.stringify(providers));
         if (!row) return null;
         const runId = String(row.id);
         const token = randomUUID();

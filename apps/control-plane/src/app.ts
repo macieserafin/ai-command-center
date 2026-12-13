@@ -4,7 +4,7 @@ import { createConversationStore, createRunStore, createWorkspaceStore, openData
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import { fileURLToPath } from 'node:url';
-import { getClaudeBudgetUsd, getClaudeTimeoutMs, getCodexTimeoutMs, getDatabaseFile, getOllamaTimeoutMs } from './config.js';
+import { getClaudeBudgetUsd, getClaudeTimeoutMs, getCodexTimeoutMs, getDatabaseFile, getOllamaTimeoutMs, getParallelLimits } from './config.js';
 import { ollamaHost as resolveOllamaHost, resolveClaudeExecutable, resolveCodexExecutable } from '@aicc/providers';
 import { registerConversationRoutes } from './conversation-routes.js';
 import { registerProviderRoutes } from './provider-routes.js';
@@ -26,6 +26,8 @@ export interface AppOptions {
   claudeExecutable?: string | null;
   claudeTimeoutMs?: number;
   claudeBudgetUsd?: number;
+  /** Runs at the same time per agent; omitted means the environment or the defaults. */
+  parallel?: Partial<Record<'demo' | 'ollama' | 'codex' | 'claude', number>>;
 }
 
 export function createApp(databaseFile = getDatabaseFile(), options: AppOptions = {}) {
@@ -65,7 +67,8 @@ export function createApp(databaseFile = getDatabaseFile(), options: AppOptions 
     codex: options.codexTimeoutMs ?? getCodexTimeoutMs(),
     claude: options.claudeTimeoutMs ?? getClaudeTimeoutMs(),
   };
-  startRunner(app, runs, { ollamaHost, codexExecutable, claudeExecutable, claudeBudgetUsd, maximumRunMs });
+  const parallel = { ...getParallelLimits(), ...options.parallel };
+  startRunner(app, runs, { ollamaHost, codexExecutable, claudeExecutable, claudeBudgetUsd, maximumRunMs, parallel });
 
   app.get(SETTINGS_PATH, async (request, reply) => {
     const blocked = session.accept(request, reply);
@@ -81,6 +84,7 @@ export function createApp(databaseFile = getDatabaseFile(), options: AppOptions 
       databaseFile, ollamaHost, codexPath: found(codexExecutable), claudePath: found(claudeExecutable),
       claudeAuth: process.env.AICC_CLAUDE_AUTH || null, claudeBudgetUsd,
       timeoutsMs: { ollama: maximumRunMs.ollama, codex: maximumRunMs.codex, claude: maximumRunMs.claude },
+      parallel: { ollama: parallel.ollama, codex: parallel.codex, claude: parallel.claude },
     };
     return reply.header('Cache-Control', 'no-store').send(settings);
   });

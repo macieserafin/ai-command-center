@@ -180,6 +180,8 @@ export interface AppSettings {
   claudeBudgetUsd: number;
   /** AICC_OLLAMA_TIMEOUT_MS, AICC_CODEX_TIMEOUT_MS, AICC_CLAUDE_TIMEOUT_MS */
   timeoutsMs: { ollama: number; codex: number; claude: number };
+  /** AICC_OLLAMA_PARALLEL, AICC_CODEX_PARALLEL, AICC_CLAUDE_PARALLEL: runs at the same time per agent. */
+  parallel: { ollama: number; codex: number; claude: number };
 }
 
 export interface WorkerInput {

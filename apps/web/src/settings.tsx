@@ -141,6 +141,11 @@ function Configuration() {
               <td>Ollama {minutes(resource.data.timeoutsMs.ollama)} · Codex {minutes(resource.data.timeoutsMs.codex)} · Claude {minutes(resource.data.timeoutsMs.claude)}</td>
               <td><code>AICC_*_TIMEOUT_MS</code></td>
             </tr>
+            <tr>
+              <th scope="row">Równoległe runy</th>
+              <td>Ollama {resource.data.parallel.ollama} · Codex {resource.data.parallel.codex} · Claude {resource.data.parallel.claude} · nadmiar czeka w kolejce</td>
+              <td><code>AICC_*_PARALLEL</code></td>
+            </tr>
           </tbody>
         </table>
       )}

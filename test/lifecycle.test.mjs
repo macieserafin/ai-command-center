@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -7,7 +7,11 @@ import { createApp } from '../apps/control-plane/dist/app.js';
 import { cancelPath, runEventsPath, runPath, RUNS_PATH, SESSION_PATH, WORKSPACES_PATH } from '../packages/contracts/dist/index.js';
 import { chatPrompt } from '../packages/providers/dist/index.js';
 import { createRunStore, openDatabase } from '../packages/storage/dist/index.js';
+import { fileURLToPath } from 'node:url';
+import { CONVERSATIONS_PATH } from '../packages/contracts/dist/index.js';
 import { startFakeOllama } from './fixtures/fake-ollama.mjs';
+
+const fakeCodex = fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.url));
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -16,7 +20,7 @@ async function start(context, options = {}) {
   const app = createApp(join(directory, 'aicc.sqlite'), { codexExecutable: null, claudeExecutable: null, ollamaHost: 'http://127.0.0.1:9', ...options });
   context.after(async () => {
     await app.close();
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   });
   const origin = await app.listen({ host: '127.0.0.1', port: 0 });
   const session = await fetch(new URL(SESSION_PATH, origin), { method: 'POST', headers: { origin } });
@@ -30,6 +34,11 @@ async function start(context, options = {}) {
   const run = async (prompt, extra = {}) => (await call(RUNS_PATH, {
     method: 'POST', headers: { 'idempotency-key': `k${key += 1}` }, body: JSON.stringify({ workspaceId: workspace.id, prompt, ...extra }),
   })).body;
+  const addWorkspace = async (name) => {
+    const path = join(directory, name);
+    await mkdir(path);
+    return (await call(WORKSPACES_PATH, { method: 'POST', body: JSON.stringify({ name, directory: path }) })).body;
+  };
   const until = async (runId, predicate) => {
     for (let attempt = 0; attempt < 200; attempt += 1) {
       const current = (await call(runPath(runId))).body;
@@ -43,7 +52,7 @@ async function start(context, options = {}) {
     const text = await response.text();
     return text.split('\n').filter((line) => line.startsWith('data: ')).map((line) => JSON.parse(line.slice(6)).kind);
   };
-  return { call, run, until, kinds, origin, cookie };
+  return { call, run, until, kinds, origin, cookie, workspace, addWorkspace, directory };
 }
 
 test('the store cancels a queued run at once and waits for confirmation of a running one', async () => {
@@ -106,4 +115,68 @@ test('cancelling an Ollama answer closes the stream', { timeout: 20000 }, async 
 test('the next agent learns that an answer was cancelled', () => {
   const prompt = chatPrompt([{ role: 'user', text: 'Pytanie' }, { role: 'assistant', text: 'Począt', agent: 'Ollama', status: 'cancelled' }], 'Dalej');
   assert.match(prompt, /Począt\n\[AICC: odpowiedź anulowana przez użytkownika, mogła być niepełna\]/);
+});
+
+const active = (status) => ['queued', 'running', 'cancelling'].includes(status);
+
+test('runs of different agents work side by side, each agent within its parallel limit', { timeout: 30000 }, async (context) => {
+  const ollama = await startFakeOllama();
+  context.after(() => ollama.close());
+  const { call, run, until } = await start(context, { ollamaHost: ollama.host, parallel: { demo: 2, ollama: 1 } });
+  const first = await run('pierwsze wolno');
+  const second = await run('drugie wolno');
+  const third = await run('trzecie wolno');
+  const model = await run('pisz', { provider: 'ollama', model: 'slow:latest' });
+  const waiting = await run('czekaj', { provider: 'ollama', model: 'slow:latest' });
+  await until(first.id, (current) => current.status === 'running');
+  await until(second.id, (current) => current.status === 'running');
+  await until(model.id, (current) => current.status === 'running');
+  await sleep(600);
+  assert.equal((await call(runPath(third.id))).body.status, 'queued', 'a third demo run waits for a free slot');
+  assert.equal((await call(runPath(waiting.id))).body.status, 'queued', 'the second Ollama run waits for the first');
+
+  await call(cancelPath(first.id), { method: 'POST', body: '{}' });
+  await until(third.id, (current) => current.status === 'running');
+  await call(cancelPath(model.id), { method: 'POST', body: '{}' });
+  await until(waiting.id, (current) => current.status === 'running');
+  for (const id of [second.id, third.id, waiting.id]) await call(cancelPath(id), { method: 'POST', body: '{}' });
+  for (const id of [second.id, third.id, waiting.id]) assert.equal((await until(id, (current) => !active(current.status))).status, 'cancelled');
+});
+
+test('a chat message waits for the earlier one even when its agent is free', { timeout: 20000 }, async (context) => {
+  const { call, run, until, workspace } = await start(context, { parallel: { demo: 4 } });
+  const chat = (await call(CONVERSATIONS_PATH, { method: 'POST', body: JSON.stringify({ workspaceId: workspace.id }) })).body;
+  const first = await run('najpierw wolno', { conversationId: chat.id });
+  const second = await run('potem', { conversationId: chat.id });
+  const other = await run('osobne zadanie');
+  await until(first.id, (current) => current.status === 'running');
+  assert.equal((await until(other.id, (current) => current.status === 'succeeded')).status, 'succeeded', 'a standalone task does not wait');
+  assert.equal((await call(runPath(second.id))).body.status, 'queued');
+  await call(cancelPath(first.id), { method: 'POST', body: '{}' });
+  assert.equal((await until(second.id, (current) => !active(current.status))).status, 'succeeded', 'the next message runs after the first ends');
+});
+
+test('two Codex runs in two projects run at once, each in its own directory', { timeout: 30000 }, async (context) => {
+  const { call, run, until, workspace, addWorkspace, directory } = await start(context, { codexExecutable: fakeCodex, parallel: { codex: 2 } });
+  const home = join(directory, 'codex-home');
+  await mkdir(home);
+  const previous = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = home;
+  context.after(() => { if (previous === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previous; });
+  const other = await addWorkspace('drugi');
+  const a = await run('slow', { provider: 'codex' });
+  const b = (await call(RUNS_PATH, {
+    method: 'POST', headers: { 'idempotency-key': 'other' }, body: JSON.stringify({ workspaceId: other.id, prompt: 'slow', provider: 'codex' }),
+  })).body;
+  await until(a.id, (current) => current.status === 'running');
+  await until(b.id, (current) => current.status === 'running');
+  let starts = [];
+  for (let attempt = 0; attempt < 100 && starts.length < 2; attempt += 1) {
+    await sleep(100);
+    starts = (await readFile(join(home, 'state.jsonl'), 'utf8').catch(() => '')).split('\n').filter(Boolean)
+      .map((line) => JSON.parse(line)).filter((entry) => entry.threadStart);
+  }
+  assert.deepEqual(starts.map((entry) => entry.threadStart.cwd).sort(), [workspace.directory, other.directory].sort());
+  for (const id of [a.id, b.id]) await call(cancelPath(id), { method: 'POST', body: '{}' });
+  for (const id of [a.id, b.id]) assert.equal((await until(id, (current) => !active(current.status))).status, 'cancelled');
 });
