@@ -24,14 +24,22 @@ function expand(value: string, variables: Record<string, string | undefined>): s
 export function windowsEnvironment(base: NodeJS.ProcessEnv, machine: Record<string, string>, user: Record<string, string>): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base };
   const pathKey = (record: Record<string, unknown>) => Object.keys(record).find((key) => key.toLowerCase() === 'path');
-  for (const key of Object.keys(env)) if (key.toLowerCase() === 'path') delete env[key];
   const variables = { ...base, ...machine, ...user };
   for (const [name, value] of Object.entries({ ...machine, ...user })) {
-    if (name.toLowerCase() !== 'path') env[name] = expand(value, variables);
+    const upper = name.toUpperCase();
+    if (upper === 'PATH') continue;
+    const previous = Object.keys(env).find((key) => key.toUpperCase() === upper);
+    // Keep an explicit provider configuration passed when starting AICC, including a separate login.
+    if (previous && env[previous] !== undefined && /^(AICC_|CODEX_HOME$|CLAUDE_CONFIG_DIR$|ANTHROPIC_API_KEY$)/.test(upper)) continue;
+    if (previous) delete env[previous];
+    env[name] = expand(value, variables);
   }
-  const machinePath = machine[pathKey(machine) ?? ''] ?? '';
-  const userPath = user[pathKey(user) ?? ''] ?? '';
-  env.Path = [machinePath, userPath].filter(Boolean).map((part) => expand(part, { ...variables, ...env })).join(';');
+  const machinePath = pathKey(machine);
+  const userPath = pathKey(user);
+  if (machinePath || userPath) {
+    for (const key of Object.keys(env)) if (key.toLowerCase() === 'path') delete env[key];
+    env.Path = [machine[machinePath ?? ''], user[userPath ?? '']].filter(Boolean).map((part) => expand(part, { ...variables, ...env })).join(';');
+  }
   return env;
 }
 
