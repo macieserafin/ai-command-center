@@ -141,3 +141,41 @@ test('any installed model can be deleted from the AICC page; an unknown one is n
   assert.ok(!(await call(UNCENSORED_PATH)).body.others.some((entry) => entry.name === 'demo-model:latest'));
   assert.equal((await call(MODELS_PATH, { method: 'DELETE', body: JSON.stringify({ model: 'demo-model:latest' }) })).status, 404);
 });
+
+test('a stop that comes before Ollama answers still stops the download, and nothing else may take its place', { timeout: 20000 }, async (context) => {
+  const { fake, call } = await open(context);
+  const model = 'huihui_ai/deepseek-r1-abliterated:14b';
+  assert.equal((await call(PULL_PATH, { method: 'POST', body: JSON.stringify({ model }) })).status, 202);
+  assert.equal((await call(PULL_PATH, { method: 'DELETE', body: '{}' })).status, 202);
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  assert.equal((await call(PULL_PATH)).body.state, 'cancelled', 'a late stream does not bring the download back');
+  assert.ok(!(await call(UNCENSORED_PATH)).body.models.find((entry) => entry.model === model).installed, 'the model was not downloaded');
+  assert.equal(fake.state.abandonedPulls, 1);
+});
+
+test('the download events end at once when nothing is downloading', { timeout: 20000 }, async (context) => {
+  const { origin, cookie } = await open(context);
+  const events = await fetch(new URL(PULL_EVENTS_PATH, origin), { headers: { cookie }, signal: AbortSignal.timeout(3000) });
+  assert.equal(await events.text(), 'data: null\n\n');
+});
+
+test('closing AICC during a download stops it and does not hang', { timeout: 20000 }, async (context) => {
+  const fake = await startFakeOllama();
+  const directory = await mkdtemp(join(tmpdir(), 'aicc-pull-close-'));
+  context.after(async () => {
+    await fake.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const app = createApp(join(directory, 'aicc.sqlite'), { ollamaHost: fake.host, codexExecutable: null, claudeExecutable: null, hardware: async () => ({ gpu: null, vramGb: null, ramGb: null }) });
+  const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+  const cookie = (await fetch(new URL(SESSION_PATH, origin), { method: 'POST', headers: { origin } })).headers.get('set-cookie').split(';')[0];
+  await fetch(new URL(PULL_PATH, origin), { method: 'POST', headers: { origin, cookie, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'huihui_ai/mistral-small-abliterated:24b' }) });
+  const events = fetch(new URL(PULL_EVENTS_PATH, origin), { headers: { cookie } }).then((response) => response.text()).catch(() => '');
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const started = Date.now();
+  await app.close();
+  await events;
+  assert.ok(Date.now() - started < 3000, 'close waited for the download');
+  for (let attempt = 0; attempt < 40 && fake.state.abandonedPulls === 0; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(fake.state.abandonedPulls, 1, 'the download from Ollama was closed');
+});

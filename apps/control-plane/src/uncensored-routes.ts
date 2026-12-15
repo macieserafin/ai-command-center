@@ -8,6 +8,8 @@ import type { createLocalSession } from './local-session.js';
 import { createModelPull } from './model-pull.js';
 
 const GB = 1024 ** 3;
+/** Open download event streams at most, like the run event streams. */
+const maximumStreams = 16;
 
 export function registerUncensoredRoutes(
   app: FastifyInstance,
@@ -60,28 +62,36 @@ export function registerUncensoredRoutes(
     return reply.code(202).send(pull.get());
   });
 
+  const streams = new Set<PassThrough>();
   app.get(PULL_EVENTS_PATH, async (request, reply) => {
     const blocked = session.accept(request, reply);
     if (blocked) return blocked;
+    if (streams.size >= maximumStreams) return reply.code(503).send({ error: 'Too many open event streams' });
     const stream = new PassThrough();
     const send = (state: unknown) => {
       if (!stream.destroyed) stream.write(`data: ${JSON.stringify(state)}\n\n`);
     };
-    const finished = (state: { state: string } | null) => state !== null && state.state !== 'pulling';
+    const running = (state: { state: string } | null) => state?.state === 'pulling';
     send(pull.get());
-    if (finished(pull.get())) {
+    if (!running(pull.get())) {
       stream.end();
     } else {
+      streams.add(stream);
       const stop = pull.listen((state) => {
         send(state);
-        if (finished(state)) stream.end();
+        if (!running(state)) stream.end();
       });
       const keepalive = setInterval(() => { if (!stream.destroyed) stream.write(': keepalive\n\n'); }, 15_000);
       keepalive.unref();
-      stream.once('close', () => { stop(); clearInterval(keepalive); });
+      stream.once('close', () => { stop(); clearInterval(keepalive); streams.delete(stream); });
       reply.raw.once('close', () => stream.destroy());
     }
     return reply.type('text/event-stream; charset=utf-8').header('Cache-Control', 'no-store').send(stream);
+  });
+
+  app.addHook('preClose', async () => {
+    pull.stop();
+    for (const stream of streams) stream.destroy();
   });
 
   app.delete<{ Body: { model: string } }>(MODELS_PATH, { schema: modelBody }, async (request, reply) => {

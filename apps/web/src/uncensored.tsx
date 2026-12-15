@@ -27,28 +27,41 @@ function HardwareLine({ hardware }: { hardware: Hardware }) {
   );
 }
 
-/** The current download, kept live over SSE while it runs. */
+/** The current download, kept live over SSE while it runs; a dropped stream checks again a second later. */
 function usePull(onFinished: () => void) {
   const [pull, setPull] = useState<PullState | null>(null);
-  const [watching, setWatching] = useState(0);
+  const [generation, setGeneration] = useState(0);
   const finished = useRef(onFinished);
   finished.current = onFinished;
   useEffect(() => {
     let active = true;
-    void api<PullState | null>(PULL_PATH).then((state) => { if (active) setPull(state); }, () => undefined);
-    const source = new EventSource(PULL_EVENTS_PATH);
-    source.onmessage = (event) => {
-      const state = JSON.parse(event.data) as PullState | null;
+    let source: EventSource | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    api<PullState | null>(PULL_PATH).then((state) => {
+      if (!active) return;
       setPull(state);
-      if (state && state.state !== 'pulling') {
-        source.close();
-        finished.current();
-      }
+      if (state?.state !== 'pulling') return;
+      source = new EventSource(PULL_EVENTS_PATH);
+      source.onmessage = (event) => {
+        const next = JSON.parse(event.data) as PullState | null;
+        setPull(next);
+        if (next?.state !== 'pulling') {
+          source?.close();
+          finished.current();
+        }
+      };
+      source.onerror = () => {
+        source?.close();
+        retry = setTimeout(() => setGeneration((value) => value + 1), 1000);
+      };
+    }, () => { if (active) setPull(null); });
+    return () => {
+      active = false;
+      source?.close();
+      clearTimeout(retry);
     };
-    source.onerror = () => source.close();
-    return () => { active = false; source.close(); };
-  }, [watching]);
-  return { pull, watch: () => setWatching((value) => value + 1), setPull };
+  }, [generation]);
+  return { pull, watch: () => setGeneration((value) => value + 1), setPull };
 }
 
 interface Removal { model: string; sizeBytes: number | null }
@@ -106,9 +119,10 @@ interface CardProps {
   onPull: (model: string) => void;
   onStop: () => void;
   onDelete: (removal: Removal) => void;
+  ollamaReady: boolean;
 }
 
-function ModelCard({ model, pull, onPull, onStop, onDelete }: CardProps) {
+function ModelCard({ model, pull, onPull, onStop, onDelete, ollamaReady }: CardProps) {
   const mine = pull?.model === model.model ? pull : null;
   const pulling = mine?.state === 'pulling';
   const busy = pull?.state === 'pulling';
@@ -117,7 +131,7 @@ function ModelCard({ model, pull, onPull, onStop, onDelete }: CardProps) {
       <div className="card-head">
         <strong>{model.name}</strong>
         <span className={`tag ${model.installed ? 'tag-installed' : ''}`}>
-          {pulling ? `Pobieranie ${mine.percent ?? 0} %` : model.installed ? 'Zainstalowany' : 'Do pobrania'}
+          {pulling ? (mine.percent === null ? 'Pobieranie…' : `Pobieranie ${mine.percent} %`) : model.installed ? 'Zainstalowany' : 'Do pobrania'}
         </span>
       </div>
       <p className="small">{model.purpose}{model.thinks && <span className="tag">myśli</span>}</p>
@@ -135,7 +149,7 @@ function ModelCard({ model, pull, onPull, onStop, onDelete }: CardProps) {
       <div className="card-actions">
         {pulling ? <button type="button" onClick={onStop}>Przerwij</button>
           : model.installed ? <button type="button" className="ghost" onClick={() => onDelete({ model: model.model, sizeBytes: model.sizeBytes })}>Usuń</button>
-            : <button type="button" onClick={() => onPull(model.model)} disabled={busy} title={busy ? 'Trwa inne pobieranie' : undefined}>Pobierz</button>}
+            : <button type="button" onClick={() => onPull(model.model)} disabled={busy || !ollamaReady} title={busy ? 'Trwa inne pobieranie' : !ollamaReady ? 'Ollama nie działa' : undefined}>Pobierz</button>}
       </div>
     </li>
   );
@@ -186,7 +200,7 @@ export function Uncensored() {
       <section aria-labelledby="catalogue-heading">
         <h2 id="catalogue-heading">Katalog</h2>
         <ul className="model-grid" aria-label="Katalog modeli">
-          {models.map((model) => <ModelCard key={model.model} model={model} pull={pull} onPull={startPull} onStop={stopPull} onDelete={setRemoval} />)}
+          {models.map((model) => <ModelCard key={model.model} model={model} pull={pull} onPull={startPull} onStop={stopPull} onDelete={setRemoval} ollamaReady={ollama === 'available'} />)}
         </ul>
       </section>
       <section className="card" aria-labelledby="others-heading">

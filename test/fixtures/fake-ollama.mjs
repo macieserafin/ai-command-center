@@ -5,7 +5,8 @@
 // - broken:latest      sends one chunk and closes the connection without `done`
 // - thinker:latest     streams reasoning (`message.thinking`) for over a second, then the answer
 // - tagged:latest      writes its reasoning as <think>…</think> inside the answer text, split across chunks
-// /api/pull streams progress in two layers and installs the model; Mistral Small pulls slowly until the client leaves.
+// /api/pull streams progress in two layers and installs the model; Mistral Small pulls slowly until the client leaves;
+// DeepSeek starts answering only after 400 ms.
 // /api/delete removes an installed model.
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
@@ -30,6 +31,8 @@ export function startFakeOllama(port = 0, { extraModels = [] } = {}) {
       const { model: given, name } = JSON.parse(await body(request));
       const model = given ?? name;
       state.pulls.push(model);
+      // DeepSeek answers late, so a stop can come before the download stream exists.
+      if (model.includes('deepseek')) await sleep(400);
       response.writeHead(200, { 'content-type': 'application/x-ndjson' });
       let open = true;
       response.on('close', () => { if (!response.writableFinished) { open = false; state.abandonedPulls += 1; } });
