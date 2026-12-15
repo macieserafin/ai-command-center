@@ -6,6 +6,12 @@
 
 AICC to narzędzie na własny użytek: działa lokalnie i nie jest hostowane. Kod jest publiczny do wglądu.
 
+## Uruchomienie
+
+- `pnpm app` uruchamia AICC i otwiera je we własnym oknie: Edge albo Chrome w trybie aplikacji, bez paska adresu i kart, z osobnym profilem obok bazy danych. Gdy AICC już działa, polecenie tylko otwiera okno. Bez Edge i Chrome AICC otwiera się w domyślnej przeglądarce.
+- `pnpm start` uruchamia sam serwer; UI jest pod `http://127.0.0.1:4310` (port zmienisz zmienną `AICC_PORT`).
+- Zamknięcie okna nie zatrzymuje serwera. Serwer kończy się razem z konsolą, w której działa (Ctrl+C).
+
 ## Czaty i zadania
 
 - **Czat** należy do projektu. Agenta i model wybierasz przy każdej wiadomości. Gdy odpowiada ten sam agent co poprzednio, AICC wznawia jego własną sesję (Claude Code: `--resume`, Codex: `thread/resume`), więc agent pamięta swoje wcześniejsze kroki. Po zmianie agenta nowy agent dostaje całą dotychczasową rozmowę jako historię. Gdy sesji nie da się wznowić, AICC zaczyna nową z historią.

@@ -21,6 +21,10 @@ test('serves the built web app and health endpoint on loopback', async (context)
   assert.match(page.headers.get('content-type'), /text\/html/);
   const html = await page.text();
   assert.match(html, /<title>AI Command Center<\/title>/);
+  assert.match(html, /<link rel="icon" href="\/icon\.svg"/);
+  const icon = await fetch(new URL('/icon.svg', address));
+  assert.equal(icon.status, 200);
+  assert.match(icon.headers.get('content-type'), /image\/svg\+xml/);
   const asset = html.match(/<script[^>]+src="(\/assets\/[^"\s]+\.js)"/);
   assert.ok(asset, 'built index references its JavaScript');
   const bundle = await fetch(new URL(asset[1], address));
