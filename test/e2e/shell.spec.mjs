@@ -298,11 +298,15 @@ test('narrow screen keeps navigation and content within the viewport', async ({ 
 });
 
 test('a run that is thinking still shows its status and can be cancelled', async ({ page }) => {
+  test.setTimeout(60_000);
   await openTasks(page);
+  // The test provider knows "pomyśl" and "wolno"; without a pick the first ready agent would get the task.
+  await page.getByLabel('Agent', { exact: true }).selectOption('demo');
   await page.getByLabel('Zadanie', { exact: true }).fill('pomyśl wolno');
   await page.getByRole('button', { name: 'Uruchom' }).click();
   await expect(page).toHaveURL(/#\/runy\//);
-  await expect(page.getByText(/Model myślał/)).toBeVisible({ timeout: 10000 });
+  // The run may wait in the queue behind runs of earlier tests on a slow machine.
+  await expect(page.getByText(/Model myślał/)).toBeVisible({ timeout: 40_000 });
   await expect(page.getByText('Nieznany')).toHaveCount(0);
   await page.getByRole('button', { name: 'Anuluj' }).click();
   await expect(page.getByText('Anulowany').first()).toBeVisible();
