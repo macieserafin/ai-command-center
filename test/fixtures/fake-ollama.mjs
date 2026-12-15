@@ -6,7 +6,7 @@
 // - thinker:latest     streams reasoning (`message.thinking`) for over a second, then the answer
 // - tagged:latest      writes its reasoning as <think>…</think> inside the answer text, split across chunks
 // /api/pull streams progress in two layers and installs the model; Mistral Small pulls slowly until the client leaves;
-// DeepSeek starts answering only after 400 ms.
+// Tests can hold both chat and pull responses before their HTTP headers.
 // /api/delete removes an installed model.
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const models = ['demo-model:latest', 'no-usage:latest', 'slow:latest', 'broken:latest', 'thinker:latest', 'tagged:latest'];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function startFakeOllama(port = 0, { extraModels = [] } = {}) {
+export function startFakeOllama(port = 0, { extraModels = [], holdHeaders = false } = {}) {
   const state = { closedStreams: 0, chats: 0, pulls: [], abandonedPulls: 0 };
   const installed = [...models.map((name) => ({ name, size: 1024 })), ...extraModels];
   const server = createServer(async (request, response) => {
@@ -31,11 +31,10 @@ export function startFakeOllama(port = 0, { extraModels = [] } = {}) {
       const { model: given, name } = JSON.parse(await body(request));
       const model = given ?? name;
       state.pulls.push(model);
-      // DeepSeek answers late, so a stop can come before the download stream exists.
-      if (model.includes('deepseek')) await sleep(400);
-      response.writeHead(200, { 'content-type': 'application/x-ndjson' });
       let open = true;
       response.on('close', () => { if (!response.writableFinished) { open = false; state.abandonedPulls += 1; } });
+      if (holdHeaders) return;
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' });
       const write = (value) => response.write(`${JSON.stringify(value)}\n`);
       write({ status: 'pulling manifest' });
       const slow = model.includes('mistral-small');
@@ -68,8 +67,9 @@ export function startFakeOllama(port = 0, { extraModels = [] } = {}) {
       state.chats += 1;
       state.lastMessages = messages;
       const prompt = messages.at(-1)?.content ?? '';
-      response.writeHead(200, { 'content-type': 'application/x-ndjson' });
       response.on('close', () => { if (!response.writableFinished) state.closedStreams += 1; });
+      if (holdHeaders) return;
+      response.writeHead(200, { 'content-type': 'application/x-ndjson' });
       const line = (value) => `${JSON.stringify(value)}\n`;
       const chunk = (content) => line({ model, created_at: new Date().toISOString(), message: { role: 'assistant', content }, done: false });
 

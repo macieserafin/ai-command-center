@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { createApp } from '../apps/control-plane/dist/app.js';
 import { MODEL_SETTINGS_PATH, runEventsPath, runPath, RUNS_PATH, SESSION_PATH, WORKSPACES_PATH } from '../packages/contracts/dist/index.js';
 import { startFakeOllama } from './fixtures/fake-ollama.mjs';
+import { createModelSettingsStore, openDatabase } from '../packages/storage/dist/index.js';
 
 async function open(context) {
   const ollama = await startFakeOllama();
@@ -27,6 +28,39 @@ async function open(context) {
 }
 
 const settings = { model: 'demo-model:latest', numCtx: 8192, temperature: 0.7, keepAlive: '10m', system: 'Odpowiadaj po polsku.' };
+
+test('upgrading a v10 database preserves existing projects and keeps separate settings across restarts', async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), 'aicc-v10-'));
+  const filename = join(directory, 'aicc.sqlite');
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const second = { ...settings, model: 'second:latest', temperature: 0, keepAlive: '-1' };
+  const previous = openDatabase(filename);
+  try {
+    previous.exec("DROP TABLE model_settings; PRAGMA user_version = 10;");
+    previous.prepare("INSERT INTO workspaces (id, name, directory, created_at) VALUES ('w', 'Old', ?, '2026-01-01T00:00:00.000Z')").run(directory);
+  } finally {
+    previous.close();
+  }
+  const upgraded = openDatabase(filename);
+  try {
+    assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version, 11);
+    assert.equal(upgraded.prepare("SELECT directory FROM workspaces WHERE id = 'w'").get().directory, directory);
+    const store = createModelSettingsStore(upgraded);
+    store.put(settings);
+    store.put(second);
+  } finally {
+    upgraded.close();
+  }
+  const reopened = openDatabase(filename);
+  try {
+    const store = createModelSettingsStore(reopened);
+    assert.deepEqual(store.get(settings.model), settings);
+    assert.deepEqual(store.get(second.model), second);
+    assert.equal(store.get('unknown'), null);
+  } finally {
+    reopened.close();
+  }
+});
 
 test('model settings are saved per model name and checked against their ranges', { timeout: 15000 }, async (context) => {
   const { call } = await open(context);

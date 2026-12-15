@@ -104,12 +104,11 @@ test('cancelling an Ollama answer closes the stream', { timeout: 20000 }, async 
   const { call, run, until } = await start(context, { ollamaHost: ollama.host });
   const slow = await run('pisz', { provider: 'ollama', model: 'slow:latest' });
   await until(slow.id, (current) => current.status === 'running');
-  await sleep(200);
+  await context.waitFor(() => ollama.state.chats === 1);
   await call(cancelPath(slow.id), { method: 'POST', body: '{}' });
   const done = await until(slow.id, (current) => !['running', 'cancelling'].includes(current.status));
   assert.equal(done.status, 'cancelled');
-  await sleep(100);
-  assert.equal(ollama.state.closedStreams, 1);
+  await context.waitFor(() => ollama.state.closedStreams === 1);
 });
 
 test('the next agent learns that an answer was cancelled', () => {
@@ -131,7 +130,7 @@ test('runs of different agents work side by side, each agent within its parallel
   await until(first.id, (current) => current.status === 'running');
   await until(second.id, (current) => current.status === 'running');
   await until(model.id, (current) => current.status === 'running');
-  await sleep(600);
+  await context.waitFor(() => ollama.state.chats === 1);
   assert.equal((await call(runPath(third.id))).body.status, 'queued', 'a third demo run waits for a free slot');
   assert.equal((await call(runPath(waiting.id))).body.status, 'queued', 'the second Ollama run waits for the first');
 
@@ -140,7 +139,10 @@ test('runs of different agents work side by side, each agent within its parallel
   await call(cancelPath(model.id), { method: 'POST', body: '{}' });
   await until(waiting.id, (current) => current.status === 'running');
   for (const id of [second.id, third.id, waiting.id]) await call(cancelPath(id), { method: 'POST', body: '{}' });
-  for (const id of [second.id, third.id, waiting.id]) assert.equal((await until(id, (current) => !active(current.status))).status, 'cancelled');
+  for (const [label, job] of Object.entries({ first, second, third, model, waiting })) {
+    const finished = await until(job.id, (current) => !active(current.status));
+    assert.equal(finished.status, 'cancelled', `${label} ended as ${finished.status}`);
+  }
 });
 
 test('a chat message waits for the earlier one even when its agent is free', { timeout: 20000 }, async (context) => {

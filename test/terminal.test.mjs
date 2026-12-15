@@ -86,11 +86,15 @@ test('the terminal opens in the project or the home folder and runs only catalog
   assert.equal(launched.length, 3, 'refused requests open nothing');
 });
 
-test('Windows app aliases such as wt.exe count as present', { skip: process.platform !== 'win32' || !process.env.LOCALAPPDATA }, async () => {
+test('Windows app aliases such as wt.exe count as present', { skip: process.platform !== 'win32' || !process.env.LOCALAPPDATA }, async (context) => {
   const { readdir } = await import('node:fs/promises');
   const folder = join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps');
-  const alias = (await readdir(folder).catch(() => [])).find((name) => name.endsWith('.exe'));
-  if (!alias) return;
+  const entries = await readdir(folder).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+    return [];
+  });
+  const alias = entries.includes('wt.exe') ? 'wt.exe' : entries.find((name) => name.endsWith('.exe'));
+  if (!alias) return context.skip('No Windows app execution aliases on this host');
   assert.equal(present(join(folder, alias)), true);
   assert.equal(present(join(folder, 'aicc-missing.exe')), false);
 });
