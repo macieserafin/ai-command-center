@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { createApp } from '../apps/control-plane/dist/app.js';
 import { writeLinuxShortcut } from '../apps/control-plane/dist/desktop-shortcut.js';
 import { parseRegQuery, windowsEnvironment } from '../apps/control-plane/dist/environment.js';
@@ -67,8 +66,24 @@ test('a provider found after startup can be checked and used without restarting 
   const get = async (url) => (await app.inject({ url, headers })).json();
   assert.equal((await get(SETUP_PATH)).checks['codex-found'].state, 'missing');
 
-  env.AICC_CODEX_PATH = fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.url));
-  assert.equal((await get(SETUP_PATH)).checks['codex-found'].detail, env.AICC_CODEX_PATH);
+  const bin = join(directory, 'new installation');
+  await mkdir(bin);
+  const fixture = new URL('./fixtures/fake-codex.mjs', import.meta.url);
+  let executable;
+  if (process.platform === 'win32') {
+    const packageBin = join(bin, 'node_modules', '@openai', 'codex', 'bin');
+    await mkdir(packageBin, { recursive: true });
+    await writeFile(join(bin, 'codex.cmd'), '@exit /b 1');
+    executable = join(packageBin, 'codex.js');
+    await writeFile(executable, `import(${JSON.stringify(fixture.href)});`);
+    delete env.PATH;
+    env.Path = bin;
+  } else {
+    executable = join(bin, 'codex');
+    await writeFile(executable, `#!${process.execPath}\nimport(${JSON.stringify(fixture.href)});\n`, { mode: 0o755 });
+    env.PATH = bin;
+  }
+  assert.equal((await get(SETUP_PATH)).checks['codex-found'].detail, executable);
   assert.equal((await get(PROVIDERS_PATH)).find((provider) => provider.id === 'codex').state, 'available');
   const workspace = (await app.inject({ method: 'POST', url: WORKSPACES_PATH, headers, payload: { name: 'P', directory } })).json();
   const run = (await app.inject({ method: 'POST', url: RUNS_PATH, headers: { ...headers, 'idempotency-key': 'post-install' }, payload: { workspaceId: workspace.id, provider: 'codex', model: 'gpt-test', prompt: 'cześć' } })).json();
@@ -79,6 +94,8 @@ test('a provider found after startup can be checked and used without restarting 
     state = await get(url);
   }
   assert.equal(state.status, 'succeeded', JSON.stringify(state));
+  const observations = (await readFile(join(directory, 'state.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+  assert.ok(observations.some((event) => event.threadStart?.cwd === workspace.directory));
 });
 
 test('the Linux launcher preserves paths with spaces and does not replace an existing shortcut', async (context) => {
@@ -94,6 +111,8 @@ test('the Linux launcher preserves paths with spaces and does not replace an exi
 
 test('risky catalogue commands need confirmation; the shortcut command points at this AICC', async (context) => {
   const directory = await mkdtemp(join(tmpdir(), 'aicc-setup-'));
+  const installed = join(directory, process.platform === 'win32' ? 'ollama.exe' : 'ollama');
+  await writeFile(installed, '', { mode: 0o755 });
   const launched = [];
   const app = createApp(join(directory, 'aicc.sqlite'), {
     codexExecutable: null, claudeExecutable: null, ollamaHost: 'http://127.0.0.1:9',
@@ -110,7 +129,7 @@ test('risky catalogue commands need confirmation; the shortcut command points at
 
   const setup = await (await fetch(new URL(SETUP_PATH, origin), { headers: { cookie } })).json();
   assert.ok(['win32', 'darwin', 'linux'].includes(setup.platform));
-  assert.equal(setup.checks['ollama-installed'].state, 'missing', 'nothing on the given PATH');
+  assert.deepEqual(setup.checks['ollama-installed'], { state: 'ok', detail: installed });
   assert.equal(setup.checks['ollama-running'].state, 'missing');
   assert.equal(setup.checks['codex-found'].state, 'missing');
   if (setup.platform !== 'win32') assert.equal(setup.checks['ollama-env'].state, 'unknown', 'other systems cannot read the variables');
