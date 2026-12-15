@@ -307,3 +307,23 @@ test('a run that is thinking still shows its status and can be cancelled', async
   await page.getByRole('button', { name: 'Anuluj' }).click();
   await expect(page.getByText('Anulowany').first()).toBeVisible();
 });
+
+test('the Uncensored page lists the catalogue with install state and fit, and the chat groups those models', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Uncensored' }).click();
+  await expect(page).toHaveURL(/#\/uncensored$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Uncensored' })).toBeVisible();
+  const catalogue = page.getByRole('list', { name: 'Katalog modeli' });
+  await expect(catalogue.getByRole('listitem')).toHaveCount(8);
+  const light = catalogue.getByRole('listitem').filter({ hasText: 'Qwen 3.5 9B Abliterated' });
+  await expect(light).toContainText('Zainstalowany');
+  await expect(light).toContainText('myśli');
+  await expect(catalogue.getByRole('listitem').filter({ hasText: 'Mistral Small 24B Abliterated' })).toContainText('Do pobrania');
+  await expect(page.getByRole('region', { name: 'Inne zainstalowane modele' })).toContainText('demo-model:latest');
+
+  await page.goto('/#/');
+  const start = page.getByRole('region', { name: 'Nowy czat' });
+  await start.getByLabel('Agent', { exact: true }).selectOption('ollama');
+  const group = start.getByLabel('Model', { exact: true }).locator('optgroup[label="Uncensored"]');
+  await expect(group.locator('option')).toHaveText(['Qwen 3.5 9B Abliterated']);
+});

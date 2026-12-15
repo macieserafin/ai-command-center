@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const models = ['demo-model:latest', 'no-usage:latest', 'slow:latest', 'broken:latest', 'thinker:latest', 'tagged:latest'];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function startFakeOllama(port = 0) {
+export function startFakeOllama(port = 0, { extraModels = [] } = {}) {
   const state = { closedStreams: 0, chats: 0 };
   const server = createServer(async (request, response) => {
     if (request.method === 'GET' && request.url === '/api/version') {
@@ -19,7 +19,8 @@ export function startFakeOllama(port = 0) {
     }
     if (request.method === 'GET' && request.url === '/api/tags') {
       return json(response, 200, {
-        models: models.map((name) => ({ name, model: name, size: 1024, digest: 'fixture', details: { family: 'fixture', parameter_size: '1B' } })),
+        models: [...models.map((name) => ({ name, size: 1024 })), ...extraModels]
+          .map(({ name, size }) => ({ name, model: name, size, digest: 'fixture', details: { family: 'fixture', parameter_size: '1B' } })),
       });
     }
     if (request.method === 'POST' && request.url === '/api/chat') {
@@ -84,6 +85,7 @@ function json(response, status, value) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { host } = await startFakeOllama(Number(process.argv[2] ?? 11439));
+  // One catalogue model is installed, so the Uncensored page shows both states.
+  const { host } = await startFakeOllama(Number(process.argv[2] ?? 11439), { extraModels: [{ name: 'huihui_ai/qwen3.5-abliterated:9b', size: 6_600_000_000 }] });
   console.log(`Fake Ollama listening on ${host}`);
 }

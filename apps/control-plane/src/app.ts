@@ -1,3 +1,6 @@
+import type { Hardware } from '@aicc/contracts';
+import { cachedHardware } from './hardware.js';
+import { registerUncensoredRoutes } from './uncensored-routes.js';
 import { CONTROL_PLANE_HEALTH, HEALTH_PATH, SETTINGS_PATH } from '@aicc/contracts';
 import type { AppSettings } from '@aicc/contracts';
 import { createConversationStore, createRunStore, createWorkspaceStore, openDatabase } from '@aicc/storage';
@@ -28,6 +31,8 @@ export interface AppOptions {
   claudeBudgetUsd?: number;
   /** Runs at the same time per agent; omitted means the environment or the defaults. */
   parallel?: Partial<Record<'demo' | 'ollama' | 'codex' | 'claude', number>>;
+  /** GPU and memory probe; omitted means nvidia-smi and the system, once. */
+  hardware?: () => Promise<Hardware>;
 }
 
 export function createApp(databaseFile = getDatabaseFile(), options: AppOptions = {}) {
@@ -61,6 +66,7 @@ export function createApp(databaseFile = getDatabaseFile(), options: AppOptions 
   registerRunRoutes(app, runs, session);
   registerConversationRoutes(app, createConversationStore(database), session);
   registerProviderRoutes(app, session, { ollamaHost, codexExecutable, claudeExecutable, claudeBudgetUsd });
+  registerUncensoredRoutes(app, session, { ollamaHost, hardware: options.hardware ?? cachedHardware() });
   const maximumRunMs = {
     demo: 15_000,
     ollama: options.ollamaTimeoutMs ?? getOllamaTimeoutMs(),
