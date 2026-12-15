@@ -9,12 +9,19 @@ import { SESSION_PATH, TERMINAL_PATH, WORKSPACES_PATH } from '../packages/contra
 
 const exists = (present) => (path) => present.includes(path);
 
-test('Windows opens Windows Terminal in the folder, with the command escaped for wt', () => {
+test('Windows Terminal and the PowerShell fallback preserve an entire catalogue command', () => {
   const env = { LOCALAPPDATA: 'C:\\Users\\Jan Kowalski\\AppData\\Local', SystemRoot: 'C:\\Windows' };
   const wt = 'C:\\Users\\Jan Kowalski\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe';
-  const [first, fallback] = terminalLaunches('win32', 'C:\\Projekty\\Moja app', 'ollama run a:1; echo x', env, exists([wt]));
-  assert.deepEqual(first, { command: wt, args: ['-d', 'C:\\Projekty\\Moja app', 'powershell.exe', '-NoExit', '-Command', 'ollama run a:1\; echo x'], cwd: 'C:\\Projekty\\Moja app' });
-  assert.deepEqual(fallback, { command: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', args: ['-NoExit', '-Command', 'ollama run a:1; echo x'], cwd: 'C:\\Projekty\\Moja app' });
+  const directory = 'C:\\Projekty\\Moja app';
+  const command = 'setx OLLAMA_FLASH_ATTENTION 1; setx OLLAMA_KV_CACHE_TYPE q8_0; Write-Output "Skrót"';
+  const [first, fallback] = terminalLaunches('win32', directory, command, env, exists([wt]));
+  const powershell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+  const encoded = first.args.at(-1);
+  assert.match(encoded, /^[A-Za-z0-9+/]+=*$/);
+  assert.equal(Buffer.from(encoded, 'base64').toString('utf16le'), command);
+  assert.deepEqual(first, { command: wt, args: ['-d', directory, powershell, '-NoExit', '-EncodedCommand', encoded], cwd: directory });
+  assert.deepEqual(fallback, { command: powershell, args: ['-NoExit', '-EncodedCommand', encoded], cwd: directory });
+  assert.equal(terminalLaunches('win32', 'C:\\p;q', null, env, exists([wt]))[0].command, powershell);
   const [plain] = terminalLaunches('win32', 'C:\\p', null, env, exists([wt]));
   assert.deepEqual(plain.args, ['-d', 'C:\\p']);
   const [noWt] = terminalLaunches('win32', 'C:\\p', null, env, exists([]));
