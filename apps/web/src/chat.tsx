@@ -74,6 +74,7 @@ export function ChatList({ workspace }: { workspace: Workspace }) {
 function LiveReply({ message, onDone }: { message: ChatMessage; onDone: () => void }) {
   const { events, stream } = useRunEvents(message.run.id);
   const reply = events.filter((event) => event.kind === 'output').map((event) => event.message).join('');
+  const thinking = events.filter((event) => event.kind === 'thinking').map((event) => event.message).join('');
   const last = [...events].reverse().find((event) => event.kind === 'log');
   // A stage without visible text (loading, thinking) gets a running timer, so a long wait does not look stuck.
   const since = Date.parse(last?.at ?? message.run.createdAt);
@@ -84,11 +85,22 @@ function LiveReply({ message, onDone }: { message: ChatMessage; onDone: () => vo
   }, [stream]);
   return (
     <>
+      {thinking && <Thought text={thinking} open={!reply} />}
       {reply ? <div className="answer">{reply}</div>
         : <p className="muted typing">{last?.message ?? 'Agent pracuje…'}{stream !== 'closed' && <Elapsed since={since} />}</p>}
       {stream !== 'open' && stream !== 'closed' && <p className="muted small" role="status">{streamText[stream]}</p>}
       {stream !== 'closed' && <div><CancelButton runId={message.run.id} label="Zatrzymaj odpowiedź" /></div>}
     </>
+  );
+}
+
+/** The agent's reasoning above its answer: open while it thinks, folded once the answer is there. */
+function Thought({ text, open = false, seconds = null }: { text: string; open?: boolean; seconds?: number | null }) {
+  return (
+    <details className="thought" open={open}>
+      <summary className="muted small">Proces myślowy{seconds !== null && ` · ${seconds} s`}</summary>
+      <div className="thought-text">{text}</div>
+    </details>
   );
 }
 
@@ -117,6 +129,7 @@ function Message({ message, live, onDone }: { message: ChatMessage; live: boolea
           {run.status !== 'succeeded' && <StatusBadge status={run.status} />}
           <a className="muted small" href={`#/runy/${run.id}`}>Szczegóły</a>
         </header>
+        {!live && message.thinking && <Thought text={message.thinking} seconds={message.thinkingSeconds} />}
         {live ? <LiveReply message={message} onDone={onDone} />
           : message.reply ? <div className="answer">{message.reply}</div>
             : <p className="muted">{run.status === 'failed' ? 'Odpowiedź nie powstała. Szczegóły pokazują przyczynę.' : 'Brak treści odpowiedzi.'}</p>}

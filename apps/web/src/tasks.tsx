@@ -151,7 +151,7 @@ export const streamText: Record<StreamState, string> = {
 };
 
 export function Timeline({ events }: { events: RunEvent[] }) {
-  const timeline = events.filter((event) => event.kind !== 'output');
+  const timeline = events.filter((event) => event.kind !== 'output' && event.kind !== 'thinking');
   if (timeline.length === 0) return <Empty><p>Brak zdarzeń do wyświetlenia.</p></Empty>;
   return (
     <ol className="events" aria-label="Oś zdarzeń">
@@ -208,7 +208,7 @@ export function RunDetails({ runId }: { runId: string }) {
   if (resource.state === 'error') return <ErrorNotice message={resource.message} onRetry={reload} />;
 
   const run = resource.data;
-  const lastStatus = [...events].reverse().find((event) => event.kind !== 'log' && event.kind !== 'output')?.kind;
+  const lastStatus = [...events].reverse().find((event) => isKnownStatus(event.kind))?.kind;
   const answer = events.filter((event) => event.kind === 'output').map((event) => event.message).join('');
   const status = lastStatus ?? run.status;
   const back = run.conversationId ? `#/czaty/${run.conversationId}` : `#/projekty/${run.workspaceId}/zadania`;

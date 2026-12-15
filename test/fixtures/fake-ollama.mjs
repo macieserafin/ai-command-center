@@ -4,10 +4,11 @@
 // - slow:latest        sends one chunk and then waits until the client disconnects
 // - broken:latest      sends one chunk and closes the connection without `done`
 // - thinker:latest     streams reasoning (`message.thinking`) for over a second, then the answer
+// - tagged:latest      writes its reasoning as <think>…</think> inside the answer text, split across chunks
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
-const models = ['demo-model:latest', 'no-usage:latest', 'slow:latest', 'broken:latest', 'thinker:latest'];
+const models = ['demo-model:latest', 'no-usage:latest', 'slow:latest', 'broken:latest', 'thinker:latest', 'tagged:latest'];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function startFakeOllama(port = 0) {
@@ -44,6 +45,11 @@ export function startFakeOllama(port = 0) {
           response.write(line({ model, created_at: new Date().toISOString(), message: { role: 'assistant', content: '', thinking }, done: false }));
           await sleep(600);
         }
+      }
+      if (model === 'tagged:latest') {
+        for (const part of ['<thi', 'nk>Rozważam', ' pytanie.</th', 'ink>', 'Odpowiedź.']) response.write(chunk(part));
+        response.end(line({ model, created_at: new Date().toISOString(), message: { role: 'assistant', content: '' }, done: true, done_reason: 'stop' }));
+        return;
       }
       if (model === 'broken:latest') {
         response.write(chunk('Niepełna '));

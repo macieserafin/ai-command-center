@@ -28,7 +28,7 @@ test('provider check lists models and explains an unreachable server', async (co
   const status = await checkOllama(fake.host);
   assert.equal(status.state, 'available');
   assert.equal(status.version, '0.0.0-fixture');
-  assert.deepEqual(status.models.map((model) => model.name), ['demo-model:latest', 'no-usage:latest', 'slow:latest', 'broken:latest', 'thinker:latest']);
+  assert.deepEqual(status.models.map((model) => model.name), ['demo-model:latest', 'no-usage:latest', 'slow:latest', 'broken:latest', 'thinker:latest', 'tagged:latest']);
 
   const offline = await checkOllama('http://127.0.0.1:9', 1000);
   assert.equal(offline.state, 'unavailable');
@@ -45,7 +45,7 @@ test('a fragmented stream becomes model output with measured usage', async (cont
   assert.equal(outputs.at(-1).kind, 'result');
 });
 
-test('a reasoning model reports the thinking stage and its length, never the reasoning text', async (context) => {
+test('a reasoning model reports the thinking stage, its length and the reasoning apart from the answer', async (context) => {
   const fake = await startFakeOllama();
   context.after(fake.close);
   const outputs = await chat(fake.host, 'thinker:latest');
@@ -54,8 +54,17 @@ test('a reasoning model reports the thinking stage and its length, never the rea
   assert.match(logs[2], /^Model myślał \d+ s, teraz pisze odpowiedź\.$/);
   assert.ok(Number(/(\d+) s/.exec(logs[2])[1]) >= 1);
   assert.equal(outputs.filter((output) => output.kind === 'output').map((output) => output.message).join(''), 'Echo: hej.');
-  assert.ok(!JSON.stringify(outputs).includes('Użytkownik'), 'the reasoning text is not reported');
+  assert.equal(outputs.filter((output) => output.kind === 'thinking').map((output) => output.message).join(''), 'Użytkownik pyta, odpowiem.');
+  assert.ok(!outputs.some((output) => output.kind === 'output' && output.message.includes('Użytkownik')), 'the reasoning is not part of the answer');
   assert.equal(outputs.at(-1).kind, 'result');
+});
+
+test('reasoning written as <think> tags in the answer goes to the reasoning, even split across chunks', async (context) => {
+  const fake = await startFakeOllama();
+  context.after(fake.close);
+  const outputs = await chat(fake.host, 'tagged:latest');
+  assert.equal(outputs.filter((output) => output.kind === 'thinking').map((output) => output.message).join(''), 'Rozważam pytanie.');
+  assert.equal(outputs.filter((output) => output.kind === 'output').map((output) => output.message).join(''), 'Odpowiedź.');
 });
 
 test('a model without reasoning reports no thinking stage', async (context) => {

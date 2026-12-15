@@ -70,6 +70,12 @@ if (prompt.includes('slow')) {
 } else {
   const delta = (text) => emit({ type: 'stream_event', session_id: session, event: { type: 'content_block_delta', delta: { type: 'text_delta', text } } });
   const assistant = (content) => emit({ type: 'assistant', session_id: session, parent_tool_use_id: null, message: { id: 'm', content } });
+  if (prompt.includes('pomyśl')) {
+    for (const thinking of ['Najpierw ', 'README.']) emit({ type: 'stream_event', session_id: session, event: { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking } } });
+    assistant([{ type: 'thinking', thinking: 'Najpierw README.', signature: 'podpis' }]);
+  }
+  if (prompt.includes('długo')) assistant([{ type: 'thinking', thinking: 'x'.repeat(9000), signature: 'podpis' }]);
+  if (prompt.includes('ukryj')) assistant([{ type: 'redacted_thinking', data: 'zaszyfrowane' }]);
   delta('Sprawdzam ');
   delta('plik.');
   assistant([{ type: 'text', text: 'Sprawdzam plik.' }, { type: 'tool_use', id: 't1', name: prompt.includes('bash') ? 'Bash' : 'Read', input: { file_path: 'README.md', command: 'cat README.md' } }]);

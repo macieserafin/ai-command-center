@@ -260,3 +260,20 @@ test('control plane runs a Claude task with the key from its environment and nev
     await app.close();
   }
 });
+
+test('Claude Code thinking becomes the reasoning; hidden thinking leaves a note', { timeout: 15000 }, async (context) => {
+  const { workspace } = await setup(context, { login: true });
+  const reasoning = (outputs) => outputs.filter((output) => output.kind === 'thinking').map((output) => output.message).join('');
+  const thought = await turn(workspace, 'pomyśl i opisz projekt');
+  assert.equal(reasoning(thought), 'Najpierw README.');
+  assert.ok(!answer(thought).includes('Najpierw'));
+  const hidden = await turn(workspace, 'ukryj i opisz projekt');
+  assert.equal(reasoning(hidden), '[rozumowanie niedostępne]');
+});
+
+test('a whole thinking block longer than one worker message arrives complete, in pieces the runner accepts', { timeout: 15000 }, async (context) => {
+  const { workspace } = await setup(context, { login: true });
+  const pieces = (await turn(workspace, 'długo opisz projekt')).filter((output) => output.kind === 'thinking');
+  assert.equal(pieces.map((output) => output.message).join('').length, 9000);
+  assert.ok(pieces.every((output) => output.message.length <= 4096), 'the runner drops messages over 4096 characters');
+});

@@ -1,3 +1,4 @@
+import { keepThinking, THINKING_LIMIT } from './thinking.js';
 import { RUN_BILLING, SESSION_PATTERN, USAGE_SOURCES } from '@aicc/contracts';
 import type { ProviderId, WorkerInput, WorkerOutput } from '@aicc/contracts';
 import { claudeEnvironment, codexEnvironment, killTree } from '@aicc/providers';
@@ -38,7 +39,7 @@ function isWorkerOutput(value: unknown): value is WorkerOutput {
     return (USAGE_SOURCES as readonly unknown[]).includes(usage?.source) && field('inputTokens') && field('outputTokens') && field('inferenceMs') && estimate && billing;
   }
   if (output.kind === 'session') return typeof output.id === 'string' && SESSION_PATTERN.test(output.id);
-  return ['log', 'output', 'result', 'failed', 'cancelled', 'interrupted'].includes(String(output.kind)) &&
+  return ['log', 'output', 'thinking', 'result', 'failed', 'cancelled', 'interrupted'].includes(String(output.kind)) &&
     typeof output.message === 'string' && output.message.length <= maximumMessage;
 }
 
@@ -135,6 +136,7 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
     const run: Active = { child, runId: claim.runId, token: claim.token, provider: claim.provider, deadline: now + options.maximumRunMs[claim.provider] };
     active.set(claim.runId, run);
 
+    let thought = 0;
     child.on('message', (message) => {
       if (stopping || active.get(claim.runId)?.child !== child || !isWorkerOutput(message)) return;
       const at = Date.now();
@@ -143,6 +145,13 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
         case 'output':
           store.append(claim.runId, claim.token, message.message, at, message.kind);
           break;
+        case 'thinking': {
+          const { keep, cut } = keepThinking(thought, message.message);
+          thought += keep.length;
+          if (keep) store.append(claim.runId, claim.token, keep, at, 'thinking');
+          if (cut) store.append(claim.runId, claim.token, `Rozumowanie skrócone: AICC zapisuje do ${THINKING_LIMIT} znaków na odpowiedź.`, at, 'log');
+          break;
+        }
         case 'usage':
           store.recordUsage(claim.runId, claim.token, message.usage, at);
           break;
