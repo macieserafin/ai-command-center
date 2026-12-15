@@ -65,16 +65,22 @@ export async function probe(url: string, fetchImpl: typeof fetch = fetch): Promi
     const body: unknown = await response.json().catch(() => null);
     return isControlPlaneHealth(body) ? 'aicc' : 'other';
   } catch (error) {
-    return error instanceof Error && error.name === 'TimeoutError' ? 'other' : 'free';
+    // Only a refused connection means nothing listens; a reset, a timeout or any other answer is someone else.
+    const cause = error instanceof Error ? (error.cause as { code?: unknown } | undefined) : undefined;
+    return cause?.code === 'ECONNREFUSED' ? 'free' : 'other';
   }
 }
 
-/** Opens AICC in an app window of an installed browser, or in the default browser when none is found. */
-export function openWindow(url: string, databaseFile: string): { browser: string | null } {
-  const browser = pickBrowser(browserCandidates(process.platform, process.env), existsSync);
-  const { command, args } = windowLaunch(browser, url, windowProfileDir(databaseFile), process.platform);
+/** Starts a process detached from AICC; `onError` hears when it cannot start at all. */
+export function launchDetached({ command, args }: Launch, onError: (error: Error) => void): void {
   const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: false });
-  child.on('error', () => undefined);
+  child.on('error', onError);
   child.unref();
+}
+
+/** Opens AICC in an app window of an installed browser, or in the default browser when none is found. */
+export function openWindow(url: string, databaseFile: string, onError: (error: Error) => void): { browser: string | null } {
+  const browser = pickBrowser(browserCandidates(process.platform, process.env), existsSync);
+  launchDetached(windowLaunch(browser, url, windowProfileDir(databaseFile), process.platform), onError);
   return { browser };
 }

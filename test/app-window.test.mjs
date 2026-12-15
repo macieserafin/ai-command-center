@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../apps/control-plane/dist/app.js';
 import {
   browserCandidates,
+  launchDetached,
   pickBrowser,
   probe,
   windowLaunch,
@@ -81,4 +83,16 @@ test('probe tells AICC, another server and a free port apart', async (context) =
 
 test('window URL uses the configured port on loopback', () => {
   assert.equal(windowUrl(4311), 'http://127.0.0.1:4311/');
+});
+
+test('a port that accepts and drops the connection counts as another program', async (context) => {
+  const dropper = net.createServer((socket) => socket.destroy());
+  context.after(() => dropper.close());
+  await new Promise((resolve) => dropper.listen(0, '127.0.0.1', resolve));
+  assert.equal(await probe(`http://127.0.0.1:${dropper.address().port}`), 'other');
+});
+
+test('a launch that cannot start reports the error instead of failing silently', async () => {
+  const error = await new Promise((resolve) => launchDetached({ command: 'aicc-no-such-browser-xyz', args: [] }, resolve));
+  assert.match(error.message, /ENOENT|aicc-no-such-browser-xyz/);
 });
