@@ -108,7 +108,10 @@ export async function runOllamaChat(input: ChatInput, emit: (output: WorkerOutpu
       ],
       stream: true,
       ...(Object.keys(options).length > 0 ? { options } : {}),
-      ...(settings?.keepAlive != null ? { keep_alive: settings.keepAlive } : {}),
+      ...(settings?.keepAlive != null ? {
+        // Ollama interprets JSON numbers as seconds and strings as durations with units.
+        keep_alive: /^-?\d+$/.test(settings.keepAlive) ? Number(settings.keepAlive) : settings.keepAlive,
+      } : {}),
     }) as unknown as typeof stream;
   } catch (error) {
     const status = (error as { status_code?: unknown }).status_code;
