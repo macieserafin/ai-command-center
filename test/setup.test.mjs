@@ -115,7 +115,7 @@ test('risky catalogue commands need confirmation; the shortcut command points at
   assert.equal(setup.checks['codex-found'].state, 'missing');
   if (setup.platform !== 'win32') assert.equal(setup.checks['ollama-env'].state, 'unknown', 'other systems cannot read the variables');
 
-  const risky = setup.platform === 'win32' ? 'claude-install' : 'ollama-install';
+  const risky = 'claude-install';
   assert.ok(terminalCommandText(risky, setup.platform));
   assert.equal((await post({ commandId: risky })).status, 400, 'a remote script needs confirmation');
   assert.equal((await post({ commandId: risky, confirmed: true })).status, 200);
