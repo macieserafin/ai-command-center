@@ -298,18 +298,20 @@ test('narrow screen keeps navigation and content within the viewport', async ({ 
 });
 
 test('a run that is thinking still shows its status and can be cancelled', async ({ page }) => {
-  test.setTimeout(60_000);
   await openTasks(page);
   // The test provider knows "pomyśl" and "wolno"; without a pick the first ready agent would get the task.
   await page.getByLabel('Agent', { exact: true }).selectOption('demo');
   await page.getByLabel('Zadanie', { exact: true }).fill('pomyśl wolno');
   await page.getByRole('button', { name: 'Uruchom' }).click();
   await expect(page).toHaveURL(/#\/runy\//);
-  // The run may wait in the queue behind runs of earlier tests on a slow machine.
-  await expect(page.getByText(/Model myślał/)).toBeVisible({ timeout: 40_000 });
-  await expect(page.getByText('Nieznany')).toHaveCount(0);
+  const head = page.getByRole('region', { name: /^Run / }).locator('.card-head');
+  const steps = page.getByRole('list', { name: 'Oś zdarzeń' });
+  await expect(steps).toContainText('Model myśli…', { timeout: 10000 });
+  await expect(head.getByText('W toku', { exact: true })).toBeVisible();
+  await expect(steps).toContainText('Model myślał');
+  await expect(head.getByText('W toku', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Anuluj' }).click();
-  await expect(page.getByText('Anulowany').first()).toBeVisible();
+  await expect(head.getByText('Anulowany', { exact: true })).toBeVisible();
 });
 
 test('the Uncensored page lists the catalogue with install state and fit, and the chat groups those models', async ({ page }) => {
