@@ -3,8 +3,14 @@ import { WORKSPACES_PATH } from '@aicc/contracts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { createLocalSession } from './local-session.js';
 import { OutsideProject, previewFile, projectChanges, projectFiles } from './project-files.js';
+import { GitReadError } from './project-git.js';
 
 const params = { type: 'object', required: ['id'], properties: { id: { type: 'string', maxLength: 64 } } } as const;
+
+function fileError(error: Error, _request: FastifyRequest, reply: FastifyReply) {
+  if (error instanceof GitReadError) return reply.code(503).send({ error: error.message });
+  return reply.send(error);
+}
 
 export function registerFileRoutes(
   app: FastifyInstance,
@@ -29,7 +35,7 @@ export function registerFileRoutes(
     return null;
   }
 
-  app.get<{ Params: { id: string } }>(`${WORKSPACES_PATH}/:id/files`, { schema: { params } }, async (request, reply) => {
+  app.get<{ Params: { id: string } }>(`${WORKSPACES_PATH}/:id/files`, { schema: { params }, errorHandler: fileError }, async (request, reply) => {
     const directory = await folder(request, reply);
     if (directory === null) return reply;
     return reply.header('Cache-Control', 'no-store').send(await projectFiles(directory));
@@ -37,6 +43,7 @@ export function registerFileRoutes(
 
   app.get<{ Params: { id: string }; Querystring: { path: string } }>(`${WORKSPACES_PATH}/:id/file`, {
     schema: { params, querystring: { type: 'object', required: ['path'], properties: { path: { type: 'string', minLength: 1, maxLength: 4096 } } } },
+    errorHandler: fileError,
   }, async (request, reply) => {
     const directory = await folder(request, reply);
     if (directory === null) return reply;
@@ -51,7 +58,7 @@ export function registerFileRoutes(
     }
   });
 
-  app.get<{ Params: { id: string } }>(`${WORKSPACES_PATH}/:id/changes`, { schema: { params } }, async (request, reply) => {
+  app.get<{ Params: { id: string } }>(`${WORKSPACES_PATH}/:id/changes`, { schema: { params }, errorHandler: fileError }, async (request, reply) => {
     const directory = await folder(request, reply);
     if (directory === null) return reply;
     return reply.header('Cache-Control', 'no-store').send(await projectChanges(directory));

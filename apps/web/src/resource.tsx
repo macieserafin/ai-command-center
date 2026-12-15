@@ -6,7 +6,7 @@ export type Resource<T> =
   | { state: 'error'; message: string }
   | { state: 'ready'; data: T };
 
-export function useResource<T>(load: () => Promise<T>, key: string, refreshMs?: (data: T) => number | null) {
+export function useResource<T>(load: () => Promise<T>, key: string | null, refreshMs?: (data: T) => number | null) {
   const [resource, setResource] = useState<Resource<T>>({ state: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const loader = useRef(load);
@@ -15,6 +15,7 @@ export function useResource<T>(load: () => Promise<T>, key: string, refreshMs?: 
   interval.current = refreshMs;
 
   useEffect(() => {
+    if (key === null) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     setResource((current) => (current.state === 'ready' ? current : { state: 'loading' }));

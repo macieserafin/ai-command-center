@@ -1,33 +1,19 @@
-import { execFile } from 'node:child_process';
-import { open, readdir, realpath, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import type { Stats } from 'node:fs';
+import { lstat, open, readdir, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isLockedPath, PREVIEW_LIMIT_BYTES } from '@aicc/contracts';
 import type { ChangedFile, ChangesState, ChangeStatus, FilePreview, FileTree } from '@aicc/contracts';
 import { createTwoFilesPatch } from 'diff';
+import { withProjectGit } from './project-git.js';
 
 const FILE_LIMIT = 20_000;
 const CHANGE_LIMIT = 1000;
 const PATCH_LIMIT_BYTES = 2 * 1024 * 1024;
-const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 /** Folders a walk outside Git skips: version control, dependencies and caches. */
 const SKIPPED = new Set(['.git', '.hg', '.svn', 'node_modules', '.pnpm-store', '.venv', 'venv', '__pycache__', '.next', '.turbo', '.cache']);
 
 export class OutsideProject extends Error {}
-
-/** Git with an argument array in the project folder, a time limit and an output limit. Null when Git fails. */
-function git(directory: string, args: string[]): Promise<string | null> {
-  return new Promise((done) => {
-    execFile('git', ['-c', 'core.quotePath=false', '-c', 'status.relativePaths=false', ...args], {
-      cwd: directory, timeout: 15_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, encoding: 'utf8',
-    }, (error, stdout) => done(error ? null : stdout));
-  });
-}
-
-/** The project's path inside its repository (`sub/`), `''` at the top, or null outside Git. */
-async function repositoryPrefix(directory: string): Promise<string | null> {
-  const output = await git(directory, ['rev-parse', '--show-prefix']);
-  return output === null ? null : output.trim();
-}
 
 const nul = (output: string) => output.split('\0').filter(Boolean);
 const posix = (path: string) => path.split(sep).join('/');
@@ -57,13 +43,12 @@ async function walk(root: string): Promise<{ files: string[]; truncated: boolean
 }
 
 async function listPaths(directory: string): Promise<{ git: boolean; paths: string[]; truncated: boolean }> {
-  const prefix = await repositoryPrefix(directory);
-  if (prefix === null) {
+  const output = await withProjectGit(directory, (git) => git(['ls-files', '-z', '-co', '--exclude-standard', '--', '.']));
+  if (output === null) {
     const { files, truncated } = await walk(directory);
     return { git: false, paths: files, truncated };
   }
-  const output = await git(directory, ['ls-files', '-z', '-co', '--exclude-standard']);
-  const paths = [...new Set(nul(output ?? ''))].sort();
+  const paths = [...new Set(nul(output))].sort();
   return { git: true, paths: paths.slice(0, FILE_LIMIT), truncated: paths.length > FILE_LIMIT };
 }
 
@@ -78,7 +63,7 @@ async function canonical(directory: string, path: string): Promise<{ real: strin
   const target = resolve(root, path);
   const inside = (candidate: string) => {
     const rest = relative(root, candidate);
-    return rest !== '' && !rest.startsWith('..') && !isAbsolute(rest);
+    return rest !== '' && rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest);
   };
   if (isAbsolute(path) || !inside(target)) throw new OutsideProject();
   let real: string;
@@ -91,14 +76,16 @@ async function canonical(directory: string, path: string): Promise<{ real: strin
   return { real, relativePath: posix(relative(root, real)) };
 }
 
-async function readText(file: string, size: number): Promise<{ kind: FilePreview['kind']; content: string | null }> {
-  if (size > PREVIEW_LIMIT_BYTES) return { kind: 'too-large', content: null };
-  const handle = await open(file, 'r');
+async function readText(file: string, expected: Stats): Promise<{ kind: FilePreview['kind']; content: string | null }> {
+  if (expected.size > PREVIEW_LIMIT_BYTES) return { kind: 'too-large', content: null };
+  const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
-    const buffer = Buffer.alloc(size);
-    await handle.read(buffer, 0, size, 0);
-    if (buffer.subarray(0, 8000).includes(0)) return { kind: 'binary', content: null };
-    return { kind: 'text', content: buffer.toString('utf8') };
+    const actual = await handle.stat();
+    if (!actual.isFile() || actual.dev !== expected.dev || actual.ino !== expected.ino) throw new OutsideProject();
+    const buffer = Buffer.alloc(expected.size);
+    const { bytesRead } = await handle.read(buffer, 0, expected.size, 0);
+    if (buffer.subarray(0, Math.min(8000, bytesRead)).includes(0)) return { kind: 'binary', content: null };
+    return { kind: 'text', content: buffer.toString('utf8', 0, bytesRead) };
   } finally {
     await handle.close();
   }
@@ -116,7 +103,7 @@ export async function previewFile(directory: string, path: string): Promise<Prev
   if (isLockedPath(place.relativePath)) return 'locked';
   const info = await stat(place.real);
   if (!info.isFile()) return 'missing';
-  return { path: normalised, size: info.size, ...(await readText(place.real, info.size)) };
+  return { path: normalised, size: info.size, ...(await readText(place.real, info)) };
 }
 
 function statusOf(code: string): ChangeStatus {
@@ -143,59 +130,87 @@ function parseStatus(output: string, prefix: string): Map<string, ChangeStatus> 
   return changes;
 }
 
+/** Git quotes control characters and terminates unquoted paths containing spaces with a tab. */
+function patchPath(header: string): string {
+  if (!header.startsWith('"')) return header.replace(/\t$/, '').slice(2);
+  const escapes: Record<string, string> = { a: '\x07', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
+  return header.slice(3, -1).replace(/\\([0-7]{3}|.)/g, (_whole, escaped: string) => (
+    escapes[escaped] ?? (escaped.length === 3 ? String.fromCharCode(parseInt(escaped, 8)) : escaped)
+  ));
+}
+
 /** Per-file patches of `git diff`, keyed by the project-relative path. */
 function splitPatches(output: string): Map<string, string> {
   const patches = new Map<string, string>();
   for (const part of output.split(/^(?=diff --git )/m)) {
-    const path = part.match(/^\+\+\+ b\/(.+)$/m)?.[1] ?? part.match(/^--- a\/(.+)$/m)?.[1];
-    if (path) patches.set(path, part);
+    const header = part.split(/^@@ /m, 1)[0];
+    const path = header.match(/^\+\+\+ ("?b\/.+)$/m)?.[1] ?? header.match(/^--- ("?a\/.+)$/m)?.[1];
+    if (path) patches.set(patchPath(path), part);
   }
   return patches;
 }
 
 export async function projectChanges(directory: string): Promise<ChangesState> {
-  const prefix = await repositoryPrefix(directory);
-  if (prefix === null) return { git: false, files: [], truncated: false };
-  const base = (await git(directory, ['rev-parse', '--verify', '-q', 'HEAD'])) === null ? EMPTY_TREE : 'HEAD';
-  const diffArgs = ['diff', base, '--no-renames', '--no-color', '--no-ext-diff', '--relative', '--src-prefix=a/', '--dst-prefix=b/'];
-  const [status, numstat, diff] = await Promise.all([
-    git(directory, ['status', '--porcelain=v2', '-z', '--no-renames', '--untracked-files=all', '--', '.']),
-    git(directory, [...diffArgs, '--numstat', '-z', '--', '.']),
-    git(directory, [...diffArgs, '--', '.']),
-  ]);
+  const snapshot = await withProjectGit(directory, async (git, prefix, head) => {
+    const base = head ?? (await git(['hash-object', '-t', 'tree', '--stdin'])).trim();
+    const diffArgs = ['diff', base, '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', '--relative', '--src-prefix=a/', '--dst-prefix=b/'];
+    const [status, numstat, diff] = await Promise.all([
+      git(['status', '--porcelain=v2', '-z', '--no-renames', '--ignore-submodules=all', '--untracked-files=all', '--', '.']),
+      git([...diffArgs, '--numstat', '-z', '--', '.']),
+      git([...diffArgs, '--', '.']),
+    ]);
+    return { prefix, status, numstat, diff };
+  });
+  if (snapshot === null) return { git: false, files: [], truncated: false };
+  const { prefix, status, numstat, diff } = snapshot;
   const counts = new Map<string, [number | null, number | null]>();
-  for (const entry of nul(numstat ?? '')) {
+  for (const entry of nul(numstat)) {
     const [added, removed, ...rest] = entry.split('\t');
     counts.set(rest.join('\t'), [added === '-' ? null : Number(added), removed === '-' ? null : Number(removed)]);
   }
-  const patches = splitPatches(diff ?? '');
+  const patches = splitPatches(diff);
   let budget = PATCH_LIMIT_BYTES;
   let truncated = false;
   const files: ChangedFile[] = [];
-  const changed = [...parseStatus(status ?? '', prefix)].sort(([a], [b]) => a.localeCompare(b));
+  const changed = [...parseStatus(status, prefix)].sort(([a], [b]) => a.localeCompare(b));
   for (const [path, state] of changed.slice(0, CHANGE_LIMIT)) {
-    const locked = isLockedPath(path);
-    let [added, removed] = counts.get(path) ?? [null, null];
-    let patch = locked ? null : patches.get(path) ?? null;
-    if (state === 'untracked' && !locked) {
+    let place: Awaited<ReturnType<typeof canonical>> = null;
+    let locked = isLockedPath(path);
+    if (!locked && state !== 'deleted') {
       try {
-        const place = await canonical(directory, path);
-        const info = place ? await stat(place.real) : null;
-        const text = place && info?.isFile() ? await readText(place.real, info.size) : null;
-        if (text?.content != null) {
-          patch = createTwoFilesPatch('/dev/null', `b/${path}`, '', text.content, undefined, undefined, { context: 3 });
-          const lines = text.content.split('\n');
-          [added, removed] = [lines.length - (text.content.endsWith('\n') ? 1 : 0), 0];
-        }
-      } catch {
-        patch = null; // a link out of the project: no content
+        place = await canonical(directory, path);
+        locked = place !== null && isLockedPath(place.relativePath);
+      } catch (error) {
+        if (!(error instanceof OutsideProject)) throw error;
+        locked = true;
       }
     }
-    if (patch !== null && patch.length > budget) {
-      patch = null;
-      truncated = true;
+    let [added, removed] = locked ? [null, null] : counts.get(path) ?? [null, null];
+    let patch = locked ? null : patches.get(path) ?? null;
+    if (state === 'untracked' && !locked && place) {
+      try {
+        // Git records symlinks by their target name; never show target content as a change to the link.
+        const info = await lstat(join(directory, path));
+        const text = info.isFile() ? await readText(place.real, info) : null;
+        if (text?.content != null) {
+          if (text.content.length > 0) {
+            patch = createTwoFilesPatch('/dev/null', `b/${path}`, '', text.content, undefined, undefined, { context: 3 });
+          }
+          [added, removed] = [text.content.split('\n').length - Number(text.content.endsWith('\n') || text.content.length === 0), 0];
+        }
+      } catch (error) {
+        if (!(error instanceof OutsideProject) && !['ENOENT', 'ELOOP'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      }
     }
-    if (patch !== null) budget -= patch.length;
+    if (patch !== null) {
+      const size = Buffer.byteLength(patch);
+      if (size > budget) {
+        patch = null;
+        truncated = true;
+      } else {
+        budget -= size;
+      }
+    }
     files.push({ path, status: state, added, removed, locked, patch });
   }
   return { git: true, files, truncated: truncated || changed.length > CHANGE_LIMIT };

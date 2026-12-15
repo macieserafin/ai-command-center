@@ -124,9 +124,9 @@ function ChangeView({ file }: { file: ChangedFile }) {
       <details open={!file.locked && file.patch !== null}>
         <summary>
           <code>{file.path}</code> <span className={`tag change-${file.status}`}>{statusText[file.status]}</span>{' '}
-          {file.added === null || file.removed === null
+          {!file.locked && (file.added === null || file.removed === null
             ? <span className="small muted">bez liczby linii</span>
-            : <span className="small"><span className="diff-count-add">+{file.added}</span> <span className="diff-count-del">−{file.removed}</span></span>}
+            : <span className="small"><span className="diff-count-add">+{file.added}</span> <span className="diff-count-del">−{file.removed}</span></span>)}
         </summary>
         {file.locked ? <p className="muted small">🔒 Plik może zawierać sekrety. AICC nie pokazuje jego treści.</p>
           : file.patch ? <Patch patch={file.patch} />
@@ -136,8 +136,8 @@ function ChangeView({ file }: { file: ChangedFile }) {
   );
 }
 
-export function useProjectChanges(workspaceId: string) {
-  return useResource(() => api<ChangesState>(workspaceChangesPath(workspaceId)), `changes-${workspaceId}`);
+export function useProjectChanges(workspaceId: string, visible: boolean) {
+  return useResource(() => api<ChangesState>(workspaceChangesPath(workspaceId)), visible ? `changes-${workspaceId}` : null, () => 5000);
 }
 
 export function Changes({ changes }: { changes: ReturnType<typeof useProjectChanges> }) {

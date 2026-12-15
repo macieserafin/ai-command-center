@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../apps/control-plane/dist/app.js';
+import { withProjectGit } from '../apps/control-plane/dist/project-git.js';
 import { isLockedPath, SESSION_PATH, workspaceChangesPath, workspaceFilePath, workspaceFilesPath, WORKSPACES_PATH } from '../packages/contracts/dist/index.js';
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=AICC test', '-c', 'user.email=test@example.invalid', '-c', 'core.autocrlf=false', ...args], { cwd, stdio: 'pipe' });
@@ -48,7 +49,7 @@ async function repository(project) {
 }
 
 test('secrets are recognised by name wherever they sit', () => {
-  for (const path of ['.env', '.env.local', 'config/.env.production', 'certs/server.pem', 'a.key', '.ssh/id_rsa', 'id_rsa.pub', 'cert.p12', 'cert.pfx', 'aws/credentials', 'my-secret.json', 'Secrets.yaml', 'CREDENTIALS.md']) {
+  for (const path of ['.env', '.env.local', 'config/.env.production', '.git/config', 'certs/server.pem', 'a.key', '.ssh/id_rsa', 'id_rsa.pub', 'id_ed25519', 'id_ed25519_sk', '.ssh/id_ecdsa', 'ID_DSA', 'cert.p12', 'cert.pfx', 'aws/credentials', 'my-secret.json', 'Secrets.yaml', 'CREDENTIALS.md']) {
     assert.equal(isLockedPath(path), true, path);
   }
   for (const path of ['README.md', 'src/environment.ts', 'keyboard.ts', 'docs/env.md', 'monkey.txt']) {
@@ -97,8 +98,13 @@ test('a preview shows text up to 1 MB and never a secret, an ignored file or a p
   }
 });
 
-test('changes against HEAD list every file with its counts and a unified diff, secrets without content', { timeout: 30000 }, async (context) => {
+test('changes against HEAD include paths with spaces and omit all details of secrets', { timeout: 30000 }, async (context) => {
   const { call, workspace, project } = await open(context, repository);
+  const spaced = 'ważne notatki.md';
+  await writeFile(join(project, spaced), 'przed\n');
+  git(project, 'add', '--', spaced);
+  git(project, 'commit', '-qm', 'spaced path');
+  await writeFile(join(project, spaced), 'po\n');
   await writeFile(join(project, 'README.md'), 'pierwsza\nDRUGA\ntrzecia\nczwarta\n');
   await unlink(join(project, 'stary.txt'));
   await writeFile(join(project, 'nowy.txt'), 'a\nb\n');
@@ -109,22 +115,81 @@ test('changes against HEAD list every file with its counts and a unified diff, s
   assert.deepEqual([by['README.md'].status, by['README.md'].added, by['README.md'].removed], ['modified', 2, 1]);
   assert.match(by['README.md'].patch, /^-druga$/m);
   assert.match(by['README.md'].patch, /^\+DRUGA$/m);
+  assert.match(by[spaced].patch, /^\+po$/m);
+  assert.match(by[spaced].patch, /^-przed$/m);
   assert.deepEqual([by['stary.txt'].status, by['stary.txt'].added, by['stary.txt'].removed], ['deleted', 0, 1]);
   assert.deepEqual([by['nowy.txt'].status, by['nowy.txt'].added, by['nowy.txt'].removed], ['untracked', 2, 0]);
   assert.match(by['nowy.txt'].patch, /^\+b$/m);
   assert.equal(by['.env'].locked, true);
-  assert.equal(by['.env'].patch, null);
+  assert.deepEqual([by['.env'].patch, by['.env'].added, by['.env'].removed], [null, null, null]);
   assert.ok(!JSON.stringify(changes).includes('tajne'), 'no secret text in the changes');
-  assert.equal(Object.keys(by).length, 4);
+  assert.equal(Object.keys(by).length, 5);
+});
+
+test('a new link to a secret has neither a patch nor counts', { timeout: 30000 }, async (context) => {
+  const { call, workspace, project } = await open(context, repository);
+  try {
+    await symlink('.env', join(project, 'link.txt'), 'file');
+  } catch (error) {
+    if (process.platform !== 'win32' || error.code !== 'EPERM') throw error;
+    context.skip('Windows runner does not have the symlink privilege');
+    return;
+  }
+  const { status, body } = await call(workspaceChangesPath(workspace.id));
+  assert.equal(status, 200);
+  assert.deepEqual(body.files.find((file) => file.path === 'link.txt'), {
+    path: 'link.txt', status: 'untracked', locked: true, added: null, removed: null, patch: null,
+  });
+  assert.ok(!JSON.stringify(body).includes('TOKEN=tajne'));
+});
+
+test('a Git error is reported to the client instead of showing an empty diff', { timeout: 30000 }, async (context) => {
+  const { call, workspace, project } = await open(context, repository);
+  await writeFile(join(project, '.git', 'index'), 'invalid index');
+  for (const path of [workspaceChangesPath(workspace.id), workspaceFilesPath(workspace.id)]) {
+    const response = await call(path);
+    assert.equal(response.status, 503);
+    assert.match(response.body.error, /odczytać danych Git/);
+  }
+});
+
+test('the Git reader ignores project settings for subprocesses and does not lock or rewrite the index', { timeout: 30000 }, async (context) => {
+  const { call, workspace, project } = await open(context, repository);
+  const gitDir = join(project, '.git');
+  const index = join(gitDir, 'index');
+  const originalIndex = await readFile(index);
+  const originalMtime = (await stat(index)).mtimeMs;
+  git(project, 'config', 'core.fsmonitor', 'aicc-test-unavailable-monitor');
+  git(project, 'config', 'diff.fixture.textconv', 'aicc-test-unavailable-textconv');
+  git(project, 'config', 'filter.fixture.clean', 'aicc-test-unavailable-filter');
+  await writeFile(join(project, '.gitattributes'), 'README.md diff=fixture filter=fixture\n');
+  await writeFile(join(project, 'README.md'), 'zmiana\n');
+  await writeFile(join(gitDir, 'index.lock'), 'another process owns this lock');
+  await writeFile(join(gitDir, 'info', 'exclude'), 'privately-ignored.txt\n');
+  await writeFile(join(project, 'privately-ignored.txt'), 'ignored\n');
+
+  await withProjectGit(project, async (gitRead) => {
+    assert.match(await gitRead(['config', 'core.fsmonitor']), /^false/);
+    await assert.rejects(() => gitRead(['config', '--get-regexp', '^(diff|filter)\\.fixture\\.']), { code: 1 });
+  });
+  const changes = await call(workspaceChangesPath(workspace.id));
+  assert.equal(changes.status, 200, JSON.stringify(changes.body));
+  assert.match(changes.body.files.find((file) => file.path === 'README.md').patch, /^\+zmiana$/m);
+  assert.ok(!changes.body.files.some((file) => file.path === 'privately-ignored.txt'));
+  assert.deepEqual(await readFile(index), originalIndex);
+  assert.equal((await stat(index)).mtimeMs, originalMtime);
+  assert.equal(await readFile(join(gitDir, 'index.lock'), 'utf8'), 'another process owns this lock');
 });
 
 test('a repository without a first commit still shows its new files', { timeout: 30000 }, async (context) => {
   const { call, workspace } = await open(context, async (project) => {
     git(project, 'init', '-q');
     await writeFile(join(project, 'a.txt'), 'jeden\n');
+    await writeFile(join(project, 'b.txt'), 'dwa\n');
+    git(project, 'add', '--', 'b.txt');
   });
   const changes = (await call(workspaceChangesPath(workspace.id))).body;
-  assert.deepEqual(changes.files.map((file) => [file.path, file.status, file.added]), [['a.txt', 'untracked', 1]]);
+  assert.deepEqual(changes.files.map((file) => [file.path, file.status, file.added]), [['a.txt', 'untracked', 1], ['b.txt', 'added', 1]]);
 });
 
 test('outside Git the tree walks the folder without dependencies and changes say it is not a repository', { timeout: 30000 }, async (context) => {

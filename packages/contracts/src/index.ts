@@ -463,8 +463,9 @@ export function workspaceChangesPath(workspaceId: string): string {
 
 /** Files AICC never opens or shows the content of: keys, certificates and secrets by name. */
 export function isLockedPath(path: string): boolean {
-  const name = (path.split(/[\\/]/).pop() ?? '').toLowerCase();
-  return name.startsWith('.env') || name.startsWith('id_rsa') || /\.(pem|key|p12|pfx)$/.test(name) ||
+  const parts = path.toLowerCase().split(/[\\/]/);
+  const name = parts.at(-1) ?? '';
+  return parts.includes('.git') || name.startsWith('.env') || /^id_(?:rsa|dsa|ecdsa|ed25519|xmss)/.test(name) || /\.(pem|key|p12|pfx)$/.test(name) ||
     name.includes('credentials') || name.includes('secret');
 }
 

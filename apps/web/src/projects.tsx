@@ -161,8 +161,8 @@ export type ProjectTab = 'czaty' | 'zadania' | 'pliki' | 'zmiany';
 export function ProjectView({ workspaceId, tab, chats }: { workspaceId: string; tab: ProjectTab; chats?: (workspace: Workspace) => ReactNode }) {
   const { resource, reload } = useResource(loadWorkspaces, 'projects');
   const workspace = resource.state === 'ready' ? resource.data.find((candidate) => candidate.id === workspaceId) : undefined;
-  const changes = useProjectChanges(workspaceId);
-  const changeCount = changes.resource.state === 'ready' && changes.resource.data.git ? ` (${changes.resource.data.files.length})` : '';
+  const changes = useProjectChanges(workspaceId, tab === 'zmiany' && workspace !== undefined);
+  const changeCount = tab === 'zmiany' && changes.resource.state === 'ready' && changes.resource.data.git ? ` (${changes.resource.data.files.length})` : '';
   usePageTitle(workspace?.name ?? null);
   if (resource.state === 'loading') return <Loading label="Ładowanie projektu…" />;
   if (resource.state === 'error') return <ErrorNotice message={resource.message} onRetry={reload} />;
