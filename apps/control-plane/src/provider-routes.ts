@@ -9,15 +9,17 @@ export function registerProviderRoutes(
   session: ReturnType<typeof createLocalSession>,
   providers: {
     ollamaHost: string;
-    codexExecutable: () => string | null;
-    claudeExecutable: () => string | null;
+    codexExecutable: (env: NodeJS.ProcessEnv) => string | null;
+    claudeExecutable: (env: NodeJS.ProcessEnv) => string | null;
     claudeBudgetUsd: number;
+    environment: () => Promise<NodeJS.ProcessEnv>;
   },
 ): void {
   const { ollamaHost, codexExecutable, claudeExecutable, claudeBudgetUsd } = providers;
   app.get(PROVIDERS_PATH, async (request, reply) => {
     const blocked = session.accept(request, reply);
     if (blocked) return blocked;
+    const env = await providers.environment();
     const demo: ProviderStatus = {
       id: 'demo',
       name: 'Provider testowy',
@@ -32,8 +34,8 @@ export function registerProviderRoutes(
     };
     return reply.header('Cache-Control', 'no-store').send([demo, ...await Promise.all([
       checkOllama(ollamaHost),
-      checkCodex(codexExecutable()),
-      checkClaude(claudeExecutable(), claudeBudgetUsd),
+      checkCodex(codexExecutable(env), undefined, env),
+      checkClaude(claudeExecutable(env), claudeBudgetUsd, env),
     ])]);
   });
 }

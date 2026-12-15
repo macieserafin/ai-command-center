@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { SETUP_PATH } from '@aicc/contracts';
 import type { SetupCheck, SetupState, TerminalPlatform } from '@aicc/contracts';
-import { checkOllama, findExecutable, resolveClaudeExecutable, resolveCodexExecutable } from '@aicc/providers';
+import { checkOllama, findExecutable } from '@aicc/providers';
 import type { FastifyInstance } from 'fastify';
 import type { createLocalSession } from './local-session.js';
 
@@ -28,6 +28,8 @@ export function registerSetupRoutes(
     aiccDirectory: string;
     ollamaHost: string;
     environment: () => Promise<NodeJS.ProcessEnv>;
+    codexExecutable: (env: NodeJS.ProcessEnv) => string | null;
+    claudeExecutable: (env: NodeJS.ProcessEnv) => string | null;
     userVariables: () => Promise<Record<string, string> | null>;
   },
 ): void {
@@ -51,8 +53,8 @@ export function registerSetupRoutes(
           : ['/usr/local/bin/ollama', '/Applications/Ollama.app/Contents/Resources/ollama'], env)),
         'ollama-running': ollama.state === 'available' ? ok(ollama.version ? `Ollama ${ollama.version}` : null) : missing(ollama.detail),
         'ollama-env': ollamaEnv,
-        'codex-found': found(() => resolveCodexExecutable(env)),
-        'claude-found': found(() => resolveClaudeExecutable(env)),
+        'codex-found': found(() => options.codexExecutable(env)),
+        'claude-found': found(() => options.claudeExecutable(env)),
         'desktop-shortcut': options.platform !== 'win32'
           ? unknown()
           : desktop.some((folder) => existsSync(join(folder, 'AI Command Center.lnk'))) ? ok() : missing(),

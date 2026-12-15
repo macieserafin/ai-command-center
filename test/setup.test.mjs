@@ -3,9 +3,10 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createApp } from '../apps/control-plane/dist/app.js';
 import { parseRegQuery, windowsEnvironment } from '../apps/control-plane/dist/environment.js';
-import { SESSION_PATH, SETUP_PATH, TERMINAL_PATH, terminalCommandText } from '../packages/contracts/dist/index.js';
+import { PROVIDERS_PATH, runPath, RUNS_PATH, SESSION_PATH, SETUP_PATH, TERMINAL_PATH, terminalCommandText, WORKSPACES_PATH } from '../packages/contracts/dist/index.js';
 import { findExecutable } from '../packages/providers/dist/index.js';
 
 test('an npm shim on Windows resolves to the package script, which runs on Node', async (context) => {
@@ -35,6 +36,37 @@ test('reg query output becomes variables; PATH joins machine and user parts and 
   assert.equal(env.PATH, undefined, 'one PATH entry, as Windows has');
   assert.equal(env.OLLAMA_FLASH_ATTENTION, '1');
   assert.equal(env.TEMP, 'C:\\Users\\jan\\AppData\\Local\\Temp');
+});
+
+test('a provider found after startup can be checked and used without restarting AICC', { timeout: 15000 }, async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), 'aicc-setup-run-'));
+  const env = { ...process.env, PATH: directory, Path: directory, AICC_CODEX_PATH: undefined, CODEX_HOME: directory };
+  const app = createApp(join(directory, 'aicc.sqlite'), {
+    environment: async () => ({ ...env }), claudeExecutable: null, ollamaHost: 'http://127.0.0.1:9',
+  });
+  context.after(async () => {
+    await app.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const origin = { host: 'localhost', origin: 'http://localhost' };
+  const session = await app.inject({ method: 'POST', url: SESSION_PATH, headers: origin });
+  assert.equal(session.statusCode, 204, session.body);
+  const headers = { ...origin, cookie: session.headers['set-cookie'].split(';')[0] };
+  const get = async (url) => (await app.inject({ url, headers })).json();
+  assert.equal((await get(SETUP_PATH)).checks['codex-found'].state, 'missing');
+
+  env.AICC_CODEX_PATH = fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.url));
+  assert.equal((await get(SETUP_PATH)).checks['codex-found'].detail, env.AICC_CODEX_PATH);
+  assert.equal((await get(PROVIDERS_PATH)).find((provider) => provider.id === 'codex').state, 'available');
+  const workspace = (await app.inject({ method: 'POST', url: WORKSPACES_PATH, headers, payload: { name: 'P', directory } })).json();
+  const run = (await app.inject({ method: 'POST', url: RUNS_PATH, headers: { ...headers, 'idempotency-key': 'post-install' }, payload: { workspaceId: workspace.id, provider: 'codex', model: 'gpt-test', prompt: 'cześć' } })).json();
+  const url = runPath(run.id);
+  let state = await get(url);
+  for (let attempt = 0; attempt < 100 && ['queued', 'running'].includes(state.status); attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    state = await get(url);
+  }
+  assert.equal(state.status, 'succeeded', JSON.stringify(state));
 });
 
 test('risky catalogue commands need confirmation; the shortcut command points at this AICC', async (context) => {
