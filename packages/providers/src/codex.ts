@@ -216,10 +216,23 @@ export async function runCodexTurn(input: TurnInput, emit: (output: WorkerOutput
   let lastFlush = Date.now();
   let messages = 0;
   const streamed = new Set<string>();
+  const reasoned = new Set<string>();
+  let pendingThinking = '';
+  let thoughtChars = 0;
   const flush = () => {
+    if (pendingThinking) emit({ kind: 'thinking', message: pendingThinking });
     if (pending) emit({ kind: 'output', message: pending });
     pending = '';
+    pendingThinking = '';
     lastFlush = Date.now();
+  };
+  /** The agent's reasoning, kept apart from the answer; a new block starts on a new paragraph. */
+  const think = (value: string, block = false) => {
+    if (!value) return;
+    if (block && thoughtChars > 0) value = `\n\n${value}`;
+    thoughtChars += value.length;
+    pendingThinking += value;
+    if (pendingThinking.length >= flushChars || Date.now() - lastFlush >= flushMs) flush();
   };
   const write = (value: string) => {
     pending += value;
@@ -267,7 +280,7 @@ export async function runCodexTurn(input: TurnInput, emit: (output: WorkerOutput
 
     server.rpc.onRequest((request: RpcInboundRequest) => {
       const decision = approvalDecisions[request.method];
-      log(`Odrzucono prośbę Codex ${request.method}: profil P1 nie obsługuje zgód (AICC-302).`);
+      log(`Odrzucono prośbę Codex ${request.method}: profil P1 nie obsługuje zgód (AICC-502).`);
       if (decision) void request.respond(decision).catch(() => undefined);
       else void request.respondError({ code: -32000, message: 'Rejected by AICC profile P1' }).catch(() => undefined);
     });
@@ -275,6 +288,14 @@ export async function runCodexTurn(input: TurnInput, emit: (output: WorkerOutput
       const params = record(notification.params);
       if (params.threadId !== undefined && params.threadId !== threadId) return;
       switch (notification.method) {
+        case 'item/reasoning/summaryTextDelta':
+        case 'item/reasoning/textDelta': {
+          const key = `${String(params.itemId)}:${String(params.summaryIndex ?? params.contentIndex ?? 0)}`;
+          think(text(params.delta, 100_000), !reasoned.has(key));
+          reasoned.add(key);
+          streamed.add(String(params.itemId));
+          break;
+        }
         case 'item/agentMessage/delta':
           streamed.add(String(params.itemId));
           write(text(params.delta, 100_000));
@@ -292,6 +313,10 @@ export async function runCodexTurn(input: TurnInput, emit: (output: WorkerOutput
         case 'item/completed': {
           const item = record(params.item);
           if (item.type === 'agentMessage' && !streamed.has(String(item.id))) write(text(item.text, 100_000));
+          if (item.type === 'reasoning' && !streamed.has(String(item.id))) {
+            const parts = Array.isArray(item.summary) && item.summary.length > 0 ? item.summary : Array.isArray(item.content) ? item.content : [];
+            for (const part of parts) think(text(part, 100_000), true);
+          }
           if (item.type === 'commandExecution') {
             const exit = count(item.exitCode);
             log(`Komenda w sandboxie: ${text(item.command, 200)} · ${text(item.status, 40)}${exit === null ? '' : ` · kod ${exit}`}`);

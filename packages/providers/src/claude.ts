@@ -260,15 +260,28 @@ export async function runClaudeTurn(input: TurnInput, emit: (output: WorkerOutpu
   let pending = '';
   let lastFlush = Date.now();
   let partial = false;
+  let thinkingStreamed = false;
   let texts = 0;
   let started = false;
   let stop: string | undefined;
   let result: Json | undefined;
   let hook = '';
+  let pendingThinking = '';
+  let thoughtChars = 0;
   const flush = () => {
+    if (pendingThinking) emit({ kind: 'thinking', message: pendingThinking });
     if (pending) emit({ kind: 'output', message: pending });
     pending = '';
+    pendingThinking = '';
     lastFlush = Date.now();
+  };
+  /** The agent's reasoning, kept apart from the answer; a new block starts on a new paragraph. */
+  const think = (value: string, block = false) => {
+    if (!value) return;
+    if (block && thoughtChars > 0) value = `\n\n${value}`;
+    thoughtChars += value.length;
+    pendingThinking += value;
+    if (pendingThinking.length >= flushChars || Date.now() - lastFlush >= flushMs) flush();
   };
   const write = (text: string) => {
     pending += text;
@@ -315,7 +328,10 @@ export async function runClaudeTurn(input: TurnInput, emit: (output: WorkerOutpu
       log(`Claude Code odmówił narzędzia poza profilem: ${short(message.tool_name ?? message.message, 160) || 'brak opisu'}.`);
     } else if (message.type === 'stream_event') {
       const delta = object(object(message.event).delta);
-      if (delta.type === 'text_delta' && typeof delta.text === 'string') {
+      if (delta.type === 'thinking_delta' && typeof delta.thinking === 'string') {
+        thinkingStreamed = true;
+        think(delta.thinking);
+      } else if (delta.type === 'text_delta' && typeof delta.text === 'string') {
         if (!partial && texts++ > 0) write('\n\n');
         partial = true;
         write(delta.text);
@@ -326,6 +342,10 @@ export async function runClaudeTurn(input: TurnInput, emit: (output: WorkerOutpu
         if (part.type === 'text' && typeof part.text === 'string' && !partial) {
           if (texts++ > 0) write('\n\n');
           write(part.text);
+        } else if (part.type === 'redacted_thinking' || (part.type === 'thinking' && !part.thinking && !thinkingStreamed)) {
+          think('[rozumowanie niedostępne]', true);
+        } else if (part.type === 'thinking' && typeof part.thinking === 'string' && !thinkingStreamed) {
+          think(part.thinking, true);
         } else if (part.type === 'tool_use') {
           const name = short(part.name, 80);
           if (!CLAUDE_TOOLS.includes(name)) {

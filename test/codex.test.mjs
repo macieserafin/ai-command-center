@@ -203,3 +203,10 @@ async function controlPlaneRun(app, workspace) {
   assert.equal(events[0].message, 'Zadanie dla codex (model domyślny) dodano do kolejki.');
   assert.match(events.filter((event) => event.kind === 'output').map((event) => event.message).join(''), /Plik README zawiera opis projektu/);
 }
+
+test('Codex reasoning summaries become the reasoning, streamed or sent whole, apart from the answer', { timeout: 15000 }, async (context) => {
+  const { workspace } = await setup(context);
+  const outputs = await turn(workspace, 'pomyśl i opisz projekt');
+  assert.equal(outputs.filter((output) => output.kind === 'thinking').map((output) => output.message).join(''), 'Czytam README.\n\nPotem odpowiem.');
+  assert.equal(answer(outputs), 'Plik README zawiera opis projektu.\n\nGotowe.');
+});

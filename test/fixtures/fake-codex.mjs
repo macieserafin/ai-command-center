@@ -58,6 +58,13 @@ async function runTurn(threadId, turnId, prompt) {
   });
   const message = (id, delta) => notify('item/agentMessage/delta', { threadId, turnId, itemId: id, delta });
   notify('turn/started', { threadId, turn: { id: turnId, status: 'inProgress', items: [] } });
+  if (prompt.includes('pomyśl')) {
+    notify('item/started', { threadId, turnId, item: { type: 'reasoning', id: 'rs-1', summary: [], content: [] } });
+    for (const delta of ['Czytam ', 'README.']) notify('item/reasoning/summaryTextDelta', { threadId, turnId, itemId: 'rs-1', delta, summaryIndex: 0 });
+    notify('item/completed', { threadId, turnId, item: { type: 'reasoning', id: 'rs-1', summary: ['Czytam README.'], content: [] } });
+    notify('item/started', { threadId, turnId, item: { type: 'reasoning', id: 'rs-2', summary: [], content: [] } });
+    notify('item/completed', { threadId, turnId, item: { type: 'reasoning', id: 'rs-2', summary: ['Potem odpowiem.'], content: [] } });
+  }
   notify('item/started', { threadId, turnId, item: { type: 'agentMessage', id: 'msg-1', text: '' } });
 
   if (prompt.includes('crash')) {
