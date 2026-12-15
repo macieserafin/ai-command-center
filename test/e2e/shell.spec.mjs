@@ -300,6 +300,8 @@ test('narrow screen keeps navigation and content within the viewport', async ({ 
 test('a run that is thinking still shows its status and can be cancelled', async ({ page }) => {
   test.setTimeout(60_000);
   await openTasks(page);
+  // The test provider knows "pomyśl" and "wolno"; without a pick the first ready agent would get the task.
+  await page.getByLabel('Agent', { exact: true }).selectOption('demo');
   await page.getByLabel('Zadanie', { exact: true }).fill('pomyśl wolno');
   await page.getByRole('button', { name: 'Uruchom' }).click();
   await expect(page).toHaveURL(/#\/runy\//);
