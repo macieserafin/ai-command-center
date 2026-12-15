@@ -1,5 +1,6 @@
-import { MODELS_PATH, PULL_EVENTS_PATH, PULL_PATH, UNCENSORED_PATH } from '@aicc/contracts';
-import type { CatalogStatus, FitRating, Hardware, PullState, UncensoredState } from '@aicc/contracts';
+import { MODELS_PATH, PULL_EVENTS_PATH, PULL_PATH, UNCENSORED_PATH, MODEL_SETTINGS_PATH } from '@aicc/contracts';
+import type { CatalogStatus, FitRating, Hardware, ModelSettings, PullState, UncensoredState } from '@aicc/contracts';
+import { ModelSettingsPanel } from './model-settings';
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, ApiError } from './api';
 import { ErrorNotice, Loading, useResource } from './resource';
@@ -121,9 +122,12 @@ interface CardProps {
   onStop: () => void;
   onDelete: (removal: Removal) => void;
   ollamaReady: boolean;
+  settings: ModelSettings | null;
+  vramGb: number | null;
+  onSettingsSaved: () => void;
 }
 
-function ModelCard({ model, pull, onPull, onStop, onDelete, ollamaReady }: CardProps) {
+function ModelCard({ model, pull, onPull, onStop, onDelete, ollamaReady, settings, vramGb, onSettingsSaved }: CardProps) {
   const mine = pull?.model === model.model ? pull : null;
   const pulling = mine?.state === 'pulling';
   const busy = pull?.state === 'pulling';
@@ -157,6 +161,7 @@ function ModelCard({ model, pull, onPull, onStop, onDelete, ollamaReady }: CardP
           )
             : <button type="button" onClick={() => onPull(model.model)} disabled={busy || !ollamaReady} title={busy ? 'Trwa inne pobieranie' : !ollamaReady ? 'Ollama nie działa' : undefined}>Pobierz</button>}
       </div>
+      {model.installed && <ModelSettingsPanel model={model.model} saved={settings} vramGb={vramGb} sizeBytes={model.sizeBytes} onSaved={onSettingsSaved} />}
     </li>
   );
 }
@@ -177,6 +182,7 @@ function VramTips() {
 /** Local models without content filters: what is installed, what fits this computer, what to get. */
 export function Uncensored() {
   const { resource, reload } = useResource(() => api<UncensoredState>(UNCENSORED_PATH), 'uncensored');
+  const { resource: savedSettings, reload: reloadSettings } = useResource(() => api<ModelSettings[]>(MODEL_SETTINGS_PATH), 'model-settings');
   const { pull, watch, setPull } = usePull(reload);
   const [removal, setRemoval] = useState<Removal | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -194,6 +200,8 @@ export function Uncensored() {
   if (resource.state === 'loading') return <Loading label="Sprawdzanie modeli…" />;
   if (resource.state === 'error') return <ErrorNotice message={resource.message} onRetry={reload} />;
   const { hardware, ollama, models, others } = resource.data;
+  const settingsOf = (model: string) => (savedSettings.state === 'ready' ? savedSettings.data.find((item) => item.model === model) ?? null : null);
+  const settingsReady = savedSettings.state === 'ready';
   return (
     <>
       <section className="card" aria-labelledby="hardware-heading">
@@ -207,7 +215,7 @@ export function Uncensored() {
       <section aria-labelledby="catalogue-heading">
         <h2 id="catalogue-heading">Katalog</h2>
         <ul className="model-grid" aria-label="Katalog modeli">
-          {models.map((model) => <ModelCard key={model.model} model={model} pull={pull} onPull={startPull} onStop={stopPull} onDelete={setRemoval} ollamaReady={ollama === 'available'} />)}
+          {models.map((model) => <ModelCard key={`${model.model}-${settingsReady}`} model={model} pull={pull} onPull={startPull} onStop={stopPull} onDelete={setRemoval} ollamaReady={ollama === 'available'} settings={settingsOf(model.model)} vramGb={hardware.vramGb} onSettingsSaved={reloadSettings} />)}
         </ul>
       </section>
       <section className="card" aria-labelledby="others-heading">
@@ -218,6 +226,7 @@ export function Uncensored() {
               <li key={model.name}>
                 <code>{model.name}</code> <span className="muted small">· {formatSize(model.sizeBytes)}</span>{' '}
                 <button type="button" className="ghost small" onClick={() => setRemoval({ model: model.name, sizeBytes: model.sizeBytes })} aria-label={`Usuń ${model.name}`}>Usuń</button>
+                <ModelSettingsPanel key={`${model.name}-${settingsReady}`} model={model.name} saved={settingsOf(model.name)} vramGb={hardware.vramGb} sizeBytes={model.sizeBytes} onSaved={reloadSettings} />
               </li>
             ))}
           </ul>

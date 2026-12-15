@@ -303,3 +303,7 @@ button.danger { background: var(--error); border-color: var(--error); color: #ff
 .check-missing { color: var(--error); }
 .check-unknown { color: var(--muted); }
 .confirm-command { white-space: pre-wrap; overflow-wrap: anywhere; }
+.model-settings { margin-top: 0.5rem; }
+.model-settings form { display: grid; gap: 0.25rem; margin-top: 0.5rem; }
+.model-settings input, .model-settings textarea { width: 100%; }
+.plain-list .model-settings { margin-left: 0; }

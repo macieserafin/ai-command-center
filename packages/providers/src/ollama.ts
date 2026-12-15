@@ -1,5 +1,6 @@
 import { pieces } from './pieces.js';
-import type { HistoryMessage, ProviderModel, ProviderStatus, RunUsage, WorkerOutput } from '@aicc/contracts';
+import { modelSettingsSummary } from '@aicc/contracts';
+import type { HistoryMessage, ModelSettings, ProviderModel, ProviderStatus, RunUsage, WorkerOutput } from '@aicc/contracts';
 import { historyNote } from './chat.js';
 import { Ollama } from 'ollama';
 
@@ -78,6 +79,8 @@ interface ChatInput {
   prompt: string;
   /** Earlier chat messages, sent as the conversation before the prompt. */
   history?: HistoryMessage[];
+  /** The owner's settings for this model; null means the Ollama and model defaults. */
+  settings?: Omit<ModelSettings, 'model'> | null;
 }
 
 /**
@@ -92,10 +95,21 @@ export async function runOllamaChat(input: ChatInput, emit: (output: WorkerOutpu
   const client = new Ollama({ host: input.host });
   let stream: AsyncIterable<Record<string, unknown>> & { abort(): void };
   try {
-    stream = await client.chat({ model: input.model, messages: [
-      ...(input.history ?? []).map((message) => ({ role: message.role, content: historyNote(message) })),
-      { role: 'user', content: input.prompt },
-    ], stream: true }) as unknown as typeof stream;
+    const settings = input.settings ?? null;
+    const options: Record<string, number> = {};
+    if (settings?.numCtx != null) options.num_ctx = settings.numCtx;
+    if (settings?.temperature != null) options.temperature = settings.temperature;
+    stream = await client.chat({
+      model: input.model,
+      messages: [
+        ...(settings?.system ? [{ role: 'system', content: settings.system }] : []),
+        ...(input.history ?? []).map((message) => ({ role: message.role, content: historyNote(message) })),
+        { role: 'user', content: input.prompt },
+      ],
+      stream: true,
+      ...(Object.keys(options).length > 0 ? { options } : {}),
+      ...(settings?.keepAlive != null ? { keep_alive: settings.keepAlive } : {}),
+    }) as unknown as typeof stream;
   } catch (error) {
     const status = (error as { status_code?: unknown }).status_code;
     if (status === 404) emit({ kind: 'failed', message: `Model ${input.model} nie jest zainstalowany w Ollama. Pobierz go poleceniem \`ollama pull ${input.model}\`.` });
@@ -109,6 +123,8 @@ export async function runOllamaChat(input: ChatInput, emit: (output: WorkerOutpu
   // A stop that came while Ollama was accepting the request fired before this listener existed.
   if (signal.aborted) abort();
   emit({ kind: 'log', message: `Ollama przyjęło żądanie dla modelu ${input.model}.` });
+  const summary = input.settings ? modelSettingsSummary(input.settings) : null;
+  if (summary) emit({ kind: 'log', message: summary });
 
   let pending = '';
   let pendingThinking = '';

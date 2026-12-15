@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const APPLICATION_ID = 0x41494343;
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 function pragmaInteger(db: DatabaseSync, pragma: 'application_id' | 'user_version'): number {
   return Number(db.prepare(`PRAGMA ${pragma}`).get()?.[pragma]);
@@ -231,6 +231,20 @@ function migrate(db: DatabaseSync): void {
         ALTER TABLE run_events_v10 RENAME TO run_events;
         CREATE INDEX run_events_by_run ON run_events (run_id, id);
         PRAGMA user_version = 10;
+      `);
+    }
+    if (databaseVersion(db) === 10) {
+      // v11: the owner's settings per Ollama model; a missing value means the Ollama or model default.
+      db.exec(`
+        CREATE TABLE model_settings (
+          model TEXT PRIMARY KEY NOT NULL,
+          num_ctx INTEGER CHECK (num_ctx IS NULL OR num_ctx BETWEEN 512 AND 131072),
+          temperature REAL CHECK (temperature IS NULL OR temperature BETWEEN 0 AND 2),
+          keep_alive TEXT,
+          system TEXT,
+          updated_at TEXT NOT NULL
+        ) STRICT;
+        PRAGMA user_version = 11;
       `);
     }
     if (db.prepare('PRAGMA foreign_key_check').all().length > 0) throw new Error('AICC database has broken references');

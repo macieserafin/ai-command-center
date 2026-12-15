@@ -208,6 +208,8 @@ export interface WorkerInput {
   cwd: string | null;
   /** Claude Code spend cap for the run (`--max-budget-usd`, an estimate). */
   budgetUsd: number | null;
+  /** The owner's settings for the Ollama model; absent or null means the defaults. */
+  ollamaSettings?: Omit<ModelSettings, 'model'> | null;
 }
 
 export type WorkerOutput =
@@ -405,4 +407,37 @@ export interface SetupState {
   aiccDirectory: string;
   node: string;
   checks: Record<SetupCheckId, SetupCheck>;
+}
+
+/** GET lists the saved Ollama model settings; PUT saves one model's (all empty: back to the defaults). */
+export const MODEL_SETTINGS_PATH = '/api/v1/model-settings';
+
+/** Settings of one Ollama model, global for its name. Null means the Ollama or model default. */
+export interface ModelSettings {
+  model: string;
+  /** Context length (`num_ctx`); more uses more VRAM. */
+  numCtx: number | null;
+  temperature: number | null;
+  /** How long Ollama keeps the model in memory after a run, e.g. `10m`, `1h`, `0` or `-1` (always). */
+  keepAlive: string | null;
+  /** System prompt sent before the conversation. */
+  system: string | null;
+}
+
+export const MODEL_SETTINGS_LIMITS = {
+  numCtx: { minimum: 512, maximum: 131_072 },
+  temperature: { minimum: 0, maximum: 2 },
+  keepAlive: '^(-1|0|[1-9][0-9]{0,5}[smh]?)$',
+  systemLength: 4000,
+} as const;
+
+/** The step line that says which settings a run went with. */
+export function modelSettingsSummary(settings: Omit<ModelSettings, 'model'>): string | null {
+  const parts = [
+    settings.numCtx !== null && `kontekst ${settings.numCtx}`,
+    settings.temperature !== null && `temperatura ${settings.temperature}`,
+    settings.keepAlive !== null && `w pamięci ${settings.keepAlive}`,
+    settings.system !== null && 'prompt systemowy',
+  ].filter(Boolean);
+  return parts.length > 0 ? `Ustawienia modelu: ${parts.join(', ')}.` : null;
 }

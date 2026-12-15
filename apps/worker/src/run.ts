@@ -26,7 +26,8 @@ function valid(input: unknown): input is WorkerInput {
   });
   return typeof value.prompt === 'string' && history && ['demo', 'ollama', 'codex', 'claude'].includes(String(value.provider)) &&
     optional('model') && optional('host') && optional('executable') && optional('cwd') && (value.resume === undefined || optional('resume')) &&
-    (value.budgetUsd === null || (typeof value.budgetUsd === 'number' && value.budgetUsd > 0));
+    (value.budgetUsd === null || (typeof value.budgetUsd === 'number' && value.budgetUsd > 0)) &&
+    (value.ollamaSettings === undefined || value.ollamaSettings === null || typeof value.ollamaSettings === 'object');
 }
 
 type Turn = (prompt: string, resume: string | null, emit: (output: WorkerOutput) => void) => Promise<void>;
@@ -104,7 +105,7 @@ async function run(input: WorkerInput): Promise<void> {
       await send({ kind: 'failed', message: 'Brak modelu lub adresu Ollama.' });
       return;
     }
-    await runOllamaChat({ host: input.host, model: input.model, prompt: input.prompt, history: input.history }, emit, controller.signal);
+    await runOllamaChat({ host: input.host, model: input.model, prompt: input.prompt, history: input.history, settings: input.ollamaSettings ?? null }, emit, controller.signal);
   }
   await Promise.all(outputs);
 }

@@ -118,7 +118,7 @@ test('v1 workspace survives migration and only the active lease holder can finis
   second = openDatabase(filename);
   const owner = createRunStore(first);
   const rival = createRunStore(second);
-  assert.equal(first.prepare('PRAGMA user_version').get().user_version, 10);
+  assert.equal(first.prepare('PRAGMA user_version').get().user_version, 11);
   const queued = owner.enqueue({ workspaceId: 'saved', prompt: 'demo' }, 'persisted', 1000);
   assert.equal(queued.outcome, 'created');
 
@@ -215,7 +215,7 @@ test('the v10 migration keeps the events of a v9 database, their ids and the ind
   current.close();
 
   migrated = openDatabase(filename);
-  assert.equal(migrated.prepare('PRAGMA user_version').get().user_version, 10);
+  assert.equal(migrated.prepare('PRAGMA user_version').get().user_version, 11);
   const again = createRunStore(migrated);
   assert.deepEqual(again.events(run.id).map((event) => [event.id, event.kind, event.message]), before);
   assert.ok(migrated.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'run_events_by_run'").get());

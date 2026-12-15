@@ -408,3 +408,33 @@ test('setup guides show commands for this system with checks, and a remote insta
   await expect(environment).toContainText('OLLAMA_KV_CACHE_TYPE');
   await expect(page.getByRole('region', { name: 'Konfiguracja' })).toContainText('Potem uruchom AICC ponownie.');
 });
+
+test('model settings save per model with checked ranges and go back to the defaults', async ({ page }) => {
+  await page.goto('/#/uncensored');
+  const card = page.getByRole('list', { name: 'Katalog modeli' }).getByRole('listitem').filter({ hasText: 'Qwen 3.5 9B Abliterated' });
+  await card.getByText('Ustawienia modelu').click();
+  const form = card.getByRole('form', { name: 'Ustawienia huihui_ai/qwen3.5-abliterated:9b' });
+  await form.getByLabel('Długość kontekstu (tokeny)').fill('100');
+  await expect(form.getByText('Podaj liczbę całkowitą od 512 do 131072.')).toBeVisible();
+  await expect(form.getByRole('button', { name: 'Zapisz' })).toBeDisabled();
+  await form.getByLabel('Długość kontekstu (tokeny)').fill('16384');
+  await expect(form).toContainText('VRAM');
+  await form.getByLabel('Temperatura').fill('0,6');
+  await form.getByLabel('Czas w pamięci po runie').fill('10m');
+  await form.getByLabel('Prompt systemowy').fill('Odpowiadaj krótko.');
+  await form.getByRole('button', { name: 'Zapisz' }).click();
+  await expect(form.getByRole('status')).toContainText('Zapisano');
+  await expect(card.getByText('Ustawienia modelu · własne')).toBeVisible();
+
+  await page.reload();
+  const again = page.getByRole('list', { name: 'Katalog modeli' }).getByRole('listitem').filter({ hasText: 'Qwen 3.5 9B Abliterated' });
+  await again.getByText('Ustawienia modelu · własne').click();
+  await expect(again.getByLabel('Długość kontekstu (tokeny)')).toHaveValue('16384');
+  await expect(again.getByLabel('Temperatura')).toHaveValue('0.6');
+  await again.getByRole('button', { name: 'Przywróć domyślne' }).click();
+  await expect(again.getByRole('status')).toContainText('Przywrócono');
+  await expect(again.getByLabel('Długość kontekstu (tokeny)')).toHaveValue('');
+
+  const others = page.getByRole('region', { name: 'Inne zainstalowane modele' });
+  await expect(others.getByText('Ustawienia modelu').first()).toBeVisible();
+});
