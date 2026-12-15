@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../apps/control-plane/dist/app.js';
-import { terminalLaunches } from '../apps/control-plane/dist/terminal.js';
+import { present, terminalLaunches } from '../apps/control-plane/dist/terminal.js';
 import { SESSION_PATH, TERMINAL_PATH, WORKSPACES_PATH } from '../packages/contracts/dist/index.js';
 
 const exists = (present) => (path) => present.includes(path);
@@ -77,4 +77,13 @@ test('the terminal opens in the project or the home folder and runs only catalog
   assert.equal((await call(TERMINAL_PATH, { workspaceId: '00000000-0000-4000-8000-000000000000' })).status, 404);
   assert.equal((await call(TERMINAL_PATH, {}, { origin: 'http://evil.example' })).status, 403);
   assert.equal(launched.length, 3, 'refused requests open nothing');
+});
+
+test('Windows app aliases such as wt.exe count as present', { skip: process.platform !== 'win32' || !process.env.LOCALAPPDATA }, async () => {
+  const { readdir } = await import('node:fs/promises');
+  const folder = join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps');
+  const alias = (await readdir(folder).catch(() => [])).find((name) => name.endsWith('.exe'));
+  if (!alias) return;
+  assert.equal(present(join(folder, alias)), true);
+  assert.equal(present(join(folder, 'aicc-missing.exe')), false);
 });

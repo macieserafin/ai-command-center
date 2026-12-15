@@ -296,3 +296,4 @@ dialog form { gap: 0.8rem; }
 .plain-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
 button.danger { background: var(--error); border-color: var(--error); color: #fff; }
 .model-card progress { width: 100%; accent-color: var(--accent); }
+.terminal-action { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }

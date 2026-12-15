@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { api, ApiError } from './api';
 import { ErrorNotice, Loading, useResource } from './resource';
 import { Command } from './settings';
+import { TerminalButton } from './terminal';
 
 const GB = 1024 ** 3;
 
@@ -148,7 +149,12 @@ function ModelCard({ model, pull, onPull, onStop, onDelete, ollamaReady }: CardP
       )}
       <div className="card-actions">
         {pulling ? <button type="button" onClick={onStop}>Przerwij</button>
-          : model.installed ? <button type="button" className="ghost" onClick={() => onDelete({ model: model.model, sizeBytes: model.sizeBytes })}>Usuń</button>
+          : model.installed ? (
+            <>
+              <TerminalButton commandId="ollama-run" model={model.model} />
+              <button type="button" className="ghost" onClick={() => onDelete({ model: model.model, sizeBytes: model.sizeBytes })}>Usuń</button>
+            </>
+          )
             : <button type="button" onClick={() => onPull(model.model)} disabled={busy || !ollamaReady} title={busy ? 'Trwa inne pobieranie' : !ollamaReady ? 'Ollama nie działa' : undefined}>Pobierz</button>}
       </div>
     </li>
@@ -193,6 +199,7 @@ export function Uncensored() {
       <section className="card" aria-labelledby="hardware-heading">
         <h2 id="hardware-heading">Ten komputer</h2>
         <HardwareLine hardware={hardware} />
+        <div className="card-actions"><TerminalButton className="ghost small" /></div>
         {ollama !== 'available' && <p className="small" role="status">Ollama nie działa. Uruchom ją, aby zobaczyć zainstalowane modele.</p>}
       </section>
       <VramTips />

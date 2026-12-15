@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 import type { TerminalPlatform, TerminalResult } from '@aicc/contracts';
 
@@ -61,6 +61,11 @@ export function terminalLaunches(
   });
 }
 
+/** Whether a file is there. lstat, not stat: Windows app aliases such as wt.exe fail stat (and existsSync). */
+export function present(path: string): boolean {
+  return Boolean(lstatSync(path, { throwIfNoEntry: false }));
+}
+
 function launch({ command, args, cwd }: TerminalLaunch, env: NodeJS.ProcessEnv): Promise<boolean> {
   return new Promise((resolve) => {
     const child = spawn(command, args, { cwd, env, detached: true, stdio: 'ignore', windowsHide: false });
@@ -75,7 +80,7 @@ function launch({ command, args, cwd }: TerminalLaunch, env: NodeJS.ProcessEnv):
 /** Opens a terminal, trying each known one; without any, the owner gets the command to run by hand. */
 export async function openTerminal(directory: string, command: string | null, env: NodeJS.ProcessEnv = process.env): Promise<TerminalResult> {
   const platform = (['win32', 'darwin'].includes(process.platform) ? process.platform : 'linux') as TerminalPlatform;
-  for (const attempt of terminalLaunches(platform, directory, command, env, existsSync)) {
+  for (const attempt of terminalLaunches(platform, directory, command, env, present)) {
     if (await launch(attempt, env)) return { state: 'opened', terminal: platform === 'win32' ? win32.basename(attempt.command) : posix.basename(attempt.command) };
   }
   return { state: 'copy', command, directory };

@@ -1,3 +1,4 @@
+import { TerminalButton } from './terminal';
 import { WORKSPACES_PATH } from '@aicc/contracts';
 import type { Run, Workspace } from '@aicc/contracts';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -167,7 +168,7 @@ export function ProjectView({ workspaceId, tab, chats }: { workspaceId: string; 
 
   return (
     <>
-      <p className="project-head"><code className="muted small">{workspace.directory}</code></p>
+      <p className="project-head"><code className="muted small">{workspace.directory}</code> <TerminalButton workspaceId={workspace.id} className="ghost small" /></p>
       <nav className="tabs" aria-label="Widoki projektu">
         {chats && <a href={`#/projekty/${workspace.id}`} aria-current={current === 'czaty' ? 'page' : undefined}>Czaty</a>}
         <a href={`#/projekty/${workspace.id}/zadania`} aria-current={current === 'zadania' ? 'page' : undefined}>Zadania</a>
