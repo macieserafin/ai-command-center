@@ -64,8 +64,8 @@ export const GUIDES: Record<GuideId, { title: string; steps: Step[] }> = {
   shortcut: {
     title: 'Skrót AICC na pulpicie',
     steps: [
-      { text: <>Utwórz na pulpicie skrót „AI Command Center”, który otwiera AICC we własnym oknie (jak <code>pnpm app</code>), bez szukania terminala.</>, commandId: 'desktop-shortcut', check: 'desktop-shortcut', only: ['win32'] },
-      { text: <>Na tym systemie uruchamiaj AICC poleceniem <code>pnpm app</code> w katalogu AICC.</>, only: ['darwin', 'linux'] },
+      { text: <>Utwórz na pulpicie skrót „AI Command Center”, który otwiera AICC we własnym oknie (jak <code>pnpm app</code>).</>, commandId: 'desktop-shortcut', check: 'desktop-shortcut', only: ['win32', 'linux'] },
+      { text: <>Uruchamiaj AICC poleceniem <code>pnpm app</code> w katalogu AICC.</>, only: ['darwin'] },
     ],
   },
 };

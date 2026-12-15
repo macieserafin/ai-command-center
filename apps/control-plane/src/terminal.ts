@@ -34,12 +34,13 @@ export function terminalLaunches(
   if (platform === 'win32') {
     const launches: TerminalLaunch[] = [];
     const wt = win32.join(env.LOCALAPPDATA ?? '', 'Microsoft', 'WindowsApps', 'wt.exe');
-    // wt treats ";" as its own command separator, so a command keeps it as "\;".
-    if (env.LOCALAPPDATA && exists(wt)) {
-      launches.push({ command: wt, args: ['-d', directory, ...(command ? ['powershell.exe', '-NoExit', '-Command', command.replaceAll(';', '\;')] : [])], cwd: directory });
-    }
     const powershell = win32.join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    launches.push({ command: powershell, args: ['-NoExit', ...(command ? ['-Command', command] : [])], cwd: directory });
+    // Windows Terminal splits on semicolons. Pass the script as PowerShell's UTF-16LE encoded command.
+    const shellArgs = command ? ['-NoExit', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')] : ['-NoExit'];
+    if (env.LOCALAPPDATA && !directory.includes(';') && exists(wt)) {
+      launches.push({ command: wt, args: ['-d', directory, ...(command ? [powershell, ...shellArgs] : [])], cwd: directory });
+    }
+    launches.push({ command: powershell, args: shellArgs, cwd: directory });
     return launches;
   }
   if (platform === 'darwin') {

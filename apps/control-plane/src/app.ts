@@ -53,11 +53,11 @@ export function createApp(databaseFile = getDatabaseFile(), options: AppOptions 
   const ollamaHost = resolveOllamaHost(options.ollamaHost);
   const codexExecutable = options.codexExecutable !== undefined
     ? () => options.codexExecutable ?? null
-    : () => resolveCodexExecutable();
+    : resolveCodexExecutable;
   codexExecutable(); // fail fast on an invalid AICC_CODEX_PATH
   const claudeExecutable = options.claudeExecutable !== undefined
     ? () => options.claudeExecutable ?? null
-    : () => resolveClaudeExecutable();
+    : resolveClaudeExecutable;
   claudeExecutable();
   const claudeBudgetUsd = options.claudeBudgetUsd ?? getClaudeBudgetUsd();
   const app = Fastify({ ajv: { customOptions: { coerceTypes: false, removeAdditional: false } } });
@@ -89,11 +89,13 @@ export function createApp(databaseFile = getDatabaseFile(), options: AppOptions 
     aiccDirectory,
     ollamaHost,
     environment,
+    codexExecutable,
+    claudeExecutable,
     userVariables: options.environment ? async () => null : userVariables,
   });
   registerRunRoutes(app, runs, session);
   registerConversationRoutes(app, createConversationStore(database), session);
-  registerProviderRoutes(app, session, { ollamaHost, codexExecutable, claudeExecutable, claudeBudgetUsd });
+  registerProviderRoutes(app, session, { ollamaHost, codexExecutable, claudeExecutable, claudeBudgetUsd, environment });
   registerUncensoredRoutes(app, session, { ollamaHost, hardware: options.hardware ?? cachedHardware() });
   const maximumRunMs = {
     demo: 15_000,
@@ -104,11 +106,12 @@ export function createApp(databaseFile = getDatabaseFile(), options: AppOptions 
   const parallel = { ...getParallelLimits(), ...options.parallel };
   const modelSettings = createModelSettingsStore(database);
   registerModelSettingsRoutes(app, modelSettings, session);
-  startRunner(app, runs, { ollamaHost, codexExecutable, claudeExecutable, claudeBudgetUsd, maximumRunMs, parallel, modelSettings: (model) => modelSettings.get(model) });
+  startRunner(app, runs, { ollamaHost, codexExecutable, claudeExecutable, claudeBudgetUsd, maximumRunMs, parallel, environment, modelSettings: (model) => modelSettings.get(model) });
 
   app.get(SETTINGS_PATH, async (request, reply) => {
     const blocked = session.accept(request, reply);
     if (blocked) return blocked;
+    const env = await environment();
     const found = (resolve: () => string | null) => {
       try {
         return resolve();
@@ -117,7 +120,7 @@ export function createApp(databaseFile = getDatabaseFile(), options: AppOptions 
       }
     };
     const settings: AppSettings = {
-      databaseFile, ollamaHost, codexPath: found(codexExecutable), claudePath: found(claudeExecutable),
+      databaseFile, ollamaHost, codexPath: found(() => codexExecutable(env)), claudePath: found(() => claudeExecutable(env)),
       claudeAuth: process.env.AICC_CLAUDE_AUTH || null, claudeBudgetUsd,
       timeoutsMs: { ollama: maximumRunMs.ollama, codex: maximumRunMs.codex, claude: maximumRunMs.claude },
       parallel: { ollama: parallel.ollama, codex: parallel.codex, claude: parallel.claude },

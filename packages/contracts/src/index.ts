@@ -369,6 +369,7 @@ export const TERMINAL_COMMANDS = {
     label: 'Skrót AICC na pulpicie',
     command: {
       win32: "$s = (New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop') + '\\AI Command Center.lnk'); $s.TargetPath = '{node}'; $s.Arguments = 'apps\\control-plane\\dist\\app-launcher.js'; $s.WorkingDirectory = '{aiccDir}'; $s.WindowStyle = 7; $s.Save(); 'Skrót utworzony na pulpicie.'",
+      linux: "'{node}' '{aiccDir}/apps/control-plane/dist/desktop-shortcut.js'",
     },
   },
 } satisfies Record<string, TerminalCommand>;
@@ -390,7 +391,10 @@ export function terminalCommandText(id: TerminalCommandId, platform: TerminalPla
   const entry: TerminalCommand = TERMINAL_COMMANDS[id];
   const text = entry.command[platform];
   if (!text) return null;
-  return (entry.model ? text.replace('{model}', model ?? '') : text).replace('{aiccDir}', aiccDirectory.replaceAll("'", "''")).replace('{node}', node.replaceAll("'", "''"));
+  return (entry.model ? text.replace('{model}', model ?? '') : text).replace(/\{(aiccDir|node)\}/g, (_placeholder, key) => {
+    const value = key === 'node' ? node : aiccDirectory;
+    return value.replaceAll("'", platform === 'win32' ? "''" : "'\\''");
+  });
 }
 
 /** What the setup guides check on the computer AICC runs on. */
