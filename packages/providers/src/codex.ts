@@ -77,11 +77,11 @@ interface AppServer {
   exited: Promise<number | null>;
 }
 
-async function launch(executable: string, cwd: string, extra: string[]): Promise<AppServer> {
+async function launch(executable: string, cwd: string, extra: string[], env: NodeJS.ProcessEnv): Promise<AppServer> {
   const [file, prefix] = command(executable);
   const child = spawn(file, [...prefix, 'app-server', ...CODEX_LOCKDOWN_ARGS, ...extra], {
     cwd,
-    env: codexEnvironment(),
+    env: codexEnvironment(env),
     stdio: ['pipe', 'pipe', 'ignore'],
     detached: process.platform !== 'win32',
     windowsHide: true,
@@ -123,12 +123,12 @@ async function shutdown(server: AppServer, graceful = true): Promise<void> {
 }
 
 /** Starts an app-server with every MCP server that exposes tools disabled, and verifies that none is left. */
-async function launchLocked(executable: string, cwd: string): Promise<AppServer> {
-  let server = await launch(executable, cwd, []);
+async function launchLocked(executable: string, cwd: string, env: NodeJS.ProcessEnv = process.env): Promise<AppServer> {
+  let server = await launch(executable, cwd, [], env);
   let exposed = await exposedMcpServers(server);
   if (exposed.length === 0) return server;
   await shutdown(server);
-  server = await launch(executable, cwd, exposed.flatMap((name) => ['-c', `mcp_servers.${tomlKey(name)}.enabled=false`]));
+  server = await launch(executable, cwd, exposed.flatMap((name) => ['-c', `mcp_servers.${tomlKey(name)}.enabled=false`]), env);
   exposed = await exposedMcpServers(server);
   if (exposed.length > 0) {
     await shutdown(server);
@@ -148,7 +148,7 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : 'nieznany błąd';
 }
 
-export async function checkCodex(executable: string | null, timeoutMs = 20_000): Promise<ProviderStatus> {
+export async function checkCodex(executable: string | null, timeoutMs = 20_000, env: NodeJS.ProcessEnv = process.env): Promise<ProviderStatus> {
   const base = { id: 'codex' as const, name: 'Codex', demo: false, profile: CODEX_PROFILE, checkedAt: new Date().toISOString() };
   if (!executable) {
     return {
@@ -159,7 +159,7 @@ export async function checkCodex(executable: string | null, timeoutMs = 20_000):
   let server: AppServer | undefined;
   const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Codex nie odpowiedział w ${timeoutMs / 1000} s.`)), timeoutMs).unref());
   try {
-    server = await Promise.race([launchLocked(executable, tmpdir()), timeout]);
+    server = await Promise.race([launchLocked(executable, tmpdir(), env), timeout]);
     const version = versionFrom(server.userAgent);
     const account = record(await server.rpc.request('account/read', {}));
     const details = record(account.account);
