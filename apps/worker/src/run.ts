@@ -65,6 +65,8 @@ async function run(input: WorkerInput): Promise<void> {
     }
     if (input.prompt.includes('wolno')) {
       await new Promise((resolve) => {
+        // A stop may have arrived while the logs above were being sent: an aborted signal fires no more events.
+        if (controller.signal.aborted) return resolve(undefined);
         const timer = setTimeout(resolve, demoDelayMs);
         controller.signal.addEventListener('abort', () => { clearTimeout(timer); resolve(undefined); }, { once: true });
       });

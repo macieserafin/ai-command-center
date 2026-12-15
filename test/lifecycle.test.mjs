@@ -215,3 +215,16 @@ test('a run over its time limit is interrupted and no agent process outlives it'
   }
   assert.ok(gone, 'the agent and its children are gone after the time limit');
 });
+
+test('a stop that arrives before the slow demo starts waiting still ends the run at once', { timeout: 40000 }, async () => {
+  const { fork } = await import('node:child_process');
+  const worker = fork(fileURLToPath(new URL('../apps/worker/dist/run.js', import.meta.url)), [], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+  const outputs = [];
+  worker.on('message', (message) => outputs.push(message));
+  const started = Date.now();
+  worker.send({ provider: 'demo', prompt: 'odpowiadaj wolno', history: [{ role: 'user', text: 'wcześniej' }], model: null, host: null, executable: null, cwd: null, budgetUsd: null });
+  worker.send({ kind: 'cancel' });
+  await new Promise((resolve) => worker.once('exit', resolve));
+  assert.ok(Date.now() - started < 5000, `the worker waited ${Date.now() - started} ms`);
+  assert.equal(outputs.at(-1)?.kind, 'cancelled');
+});
