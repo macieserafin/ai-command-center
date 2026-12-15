@@ -1,3 +1,4 @@
+import { pieces } from './pieces.js';
 import type { ProviderStatus, RunUsage, WorkerOutput } from '@aicc/contracts';
 import { spawn, spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
@@ -269,8 +270,8 @@ export async function runClaudeTurn(input: TurnInput, emit: (output: WorkerOutpu
   let pendingThinking = '';
   let thoughtChars = 0;
   const flush = () => {
-    if (pendingThinking) emit({ kind: 'thinking', message: pendingThinking });
-    if (pending) emit({ kind: 'output', message: pending });
+    for (const message of pieces(pendingThinking)) emit({ kind: 'thinking', message });
+    for (const message of pieces(pending)) emit({ kind: 'output', message });
     pending = '';
     pendingThinking = '';
     lastFlush = Date.now();

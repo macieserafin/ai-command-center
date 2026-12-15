@@ -208,7 +208,7 @@ export function RunDetails({ runId }: { runId: string }) {
   if (resource.state === 'error') return <ErrorNotice message={resource.message} onRetry={reload} />;
 
   const run = resource.data;
-  const lastStatus = [...events].reverse().find((event) => event.kind !== 'log' && event.kind !== 'output')?.kind;
+  const lastStatus = [...events].reverse().find((event) => isKnownStatus(event.kind))?.kind;
   const answer = events.filter((event) => event.kind === 'output').map((event) => event.message).join('');
   const status = lastStatus ?? run.status;
   const back = run.conversationId ? `#/czaty/${run.conversationId}` : `#/projekty/${run.workspaceId}/zadania`;

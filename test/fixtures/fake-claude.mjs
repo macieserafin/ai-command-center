@@ -74,6 +74,7 @@ if (prompt.includes('slow')) {
     for (const thinking of ['Najpierw ', 'README.']) emit({ type: 'stream_event', session_id: session, event: { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking } } });
     assistant([{ type: 'thinking', thinking: 'Najpierw README.', signature: 'podpis' }]);
   }
+  if (prompt.includes('długo')) assistant([{ type: 'thinking', thinking: 'x'.repeat(9000), signature: 'podpis' }]);
   if (prompt.includes('ukryj')) assistant([{ type: 'redacted_thinking', data: 'zaszyfrowane' }]);
   delta('Sprawdzam ');
   delta('plik.');

@@ -270,3 +270,10 @@ test('Claude Code thinking becomes the reasoning; hidden thinking leaves a note'
   const hidden = await turn(workspace, 'ukryj i opisz projekt');
   assert.equal(reasoning(hidden), '[rozumowanie niedostępne]');
 });
+
+test('a whole thinking block longer than one worker message arrives complete, in pieces the runner accepts', { timeout: 15000 }, async (context) => {
+  const { workspace } = await setup(context, { login: true });
+  const pieces = (await turn(workspace, 'długo opisz projekt')).filter((output) => output.kind === 'thinking');
+  assert.equal(pieces.map((output) => output.message).join('').length, 9000);
+  assert.ok(pieces.every((output) => output.message.length <= 4096), 'the runner drops messages over 4096 characters');
+});

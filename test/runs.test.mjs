@@ -181,3 +181,43 @@ test('reasoning is kept up to the limit per run, then cut once with a note', () 
   assert.deepEqual(keepThinking(THINKING_LIMIT - 2, 'abcd'), { keep: 'ab', cut: true });
   assert.deepEqual(keepThinking(THINKING_LIMIT, 'more'), { keep: '', cut: false });
 });
+
+test('the v10 migration keeps the events of a v9 database, their ids and the index', async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), 'aicc-v9-'));
+  const filename = join(directory, 'aicc.sqlite');
+  let migrated;
+  context.after(async () => {
+    migrated?.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const current = openDatabase(filename);
+  current.prepare("INSERT INTO workspaces (id, name, directory, created_at) VALUES ('w', 'W', '/w', '2026-01-01T00:00:00.000Z')").run();
+  const store = createRunStore(current);
+  const { run } = store.enqueue({ workspaceId: 'w', prompt: 'stary' }, 'v9', 1000);
+  const claim = store.claim(1000, 60_000);
+  store.append(claim.runId, claim.token, 'stary log', 1001);
+  store.append(claim.runId, claim.token, 'stara odpowiedź', 1002, 'output');
+  const before = store.events(run.id).map((event) => [event.id, event.kind, event.message]);
+  // Back to the v9 shape: the same table without the reasoning kind.
+  current.exec(`
+    PRAGMA foreign_keys = OFF;
+    CREATE TABLE run_events_v9 (
+      id INTEGER PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id),
+      kind TEXT NOT NULL CHECK (kind IN ('queued', 'running', 'cancelling', 'log', 'output', 'succeeded', 'failed', 'cancelled', 'interrupted')),
+      message TEXT NOT NULL, at TEXT NOT NULL
+    ) STRICT;
+    INSERT INTO run_events_v9 SELECT * FROM run_events;
+    DROP TABLE run_events;
+    ALTER TABLE run_events_v9 RENAME TO run_events;
+    CREATE INDEX run_events_by_run ON run_events (run_id, id);
+    PRAGMA user_version = 9;
+  `);
+  current.close();
+
+  migrated = openDatabase(filename);
+  assert.equal(migrated.prepare('PRAGMA user_version').get().user_version, 10);
+  const again = createRunStore(migrated);
+  assert.deepEqual(again.events(run.id).map((event) => [event.id, event.kind, event.message]), before);
+  assert.ok(migrated.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'run_events_by_run'").get());
+  assert.equal(again.append(claim.runId, claim.token, 'Rozważam.', 1003, 'thinking'), true);
+});

@@ -1,3 +1,4 @@
+import { pieces } from './pieces.js';
 import type { ProviderModel, ProviderStatus, RunUsage, WorkerOutput } from '@aicc/contracts';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
@@ -220,8 +221,8 @@ export async function runCodexTurn(input: TurnInput, emit: (output: WorkerOutput
   let pendingThinking = '';
   let thoughtChars = 0;
   const flush = () => {
-    if (pendingThinking) emit({ kind: 'thinking', message: pendingThinking });
-    if (pending) emit({ kind: 'output', message: pending });
+    for (const message of pieces(pendingThinking)) emit({ kind: 'thinking', message });
+    for (const message of pieces(pending)) emit({ kind: 'output', message });
     pending = '';
     pendingThinking = '';
     lastFlush = Date.now();

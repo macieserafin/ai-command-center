@@ -296,3 +296,14 @@ test('narrow screen keeps navigation and content within the viewport', async ({ 
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(0);
 });
+
+test('a run that is thinking still shows its status and can be cancelled', async ({ page }) => {
+  await openTasks(page);
+  await page.getByLabel('Zadanie', { exact: true }).fill('pomyśl wolno');
+  await page.getByRole('button', { name: 'Uruchom' }).click();
+  await expect(page).toHaveURL(/#\/runy\//);
+  await expect(page.getByText(/Model myślał/)).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText('Nieznany')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Anuluj' }).click();
+  await expect(page.getByText('Anulowany').first()).toBeVisible();
+});

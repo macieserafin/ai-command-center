@@ -1,3 +1,4 @@
+import { pieces } from './pieces.js';
 import type { HistoryMessage, ProviderModel, ProviderStatus, RunUsage, WorkerOutput } from '@aicc/contracts';
 import { historyNote } from './chat.js';
 import { Ollama } from 'ollama';
@@ -111,8 +112,8 @@ export async function runOllamaChat(input: ChatInput, emit: (output: WorkerOutpu
   let pendingThinking = '';
   let lastFlush = Date.now();
   const flush = () => {
-    if (pendingThinking) emit({ kind: 'thinking', message: pendingThinking });
-    if (pending) emit({ kind: 'output', message: pending });
+    for (const message of pieces(pendingThinking)) emit({ kind: 'thinking', message });
+    for (const message of pieces(pending)) emit({ kind: 'output', message });
     pending = '';
     pendingThinking = '';
     lastFlush = Date.now();
