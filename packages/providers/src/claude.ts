@@ -12,7 +12,7 @@ export const MINIMUM_CLAUDE_VERSION = '2.1.217';
 export const CLAUDE_TOOLS = ['Read', 'Grep', 'Glob'];
 export const CLAUDE_MODELS = ['sonnet', 'opus', 'haiku'];
 
-const fallbacks = [join(homedir(), '.claude', 'local', 'claude'), join(homedir(), '.local', 'bin', 'claude')];
+const fallbacks = [join(homedir(), '.claude', 'local', 'claude'), join(homedir(), '.local', 'bin', 'claude'), ...(process.platform === 'win32' ? [join(homedir(), '.local', 'bin', 'claude.exe')] : [])];
 const flushMs = 300;
 const flushChars = 1500;
 

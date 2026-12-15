@@ -1,3 +1,6 @@
+import type { TerminalPlatform } from '@aicc/contracts';
+import { freshEnvironment, userVariables } from './environment.js';
+import { registerSetupRoutes } from './setup-routes.js';
 import { openTerminal } from './terminal.js';
 import { registerTerminalRoutes } from './terminal-routes.js';
 import type { OpenTerminal } from './terminal-routes.js';
@@ -38,7 +41,12 @@ export interface AppOptions {
   hardware?: () => Promise<Hardware>;
   /** Opens a terminal; omitted means the system's terminal. */
   openTerminal?: OpenTerminal;
+  /** The environment for terminals and setup checks; omitted means the current one (re-read on Windows). */
+  environment?: () => Promise<NodeJS.ProcessEnv>;
 }
+
+/** The AICC checkout this server runs from: apps/control-plane/dist → the repository root. */
+const aiccDirectory = fileURLToPath(new URL('../../../', import.meta.url)).replace(/[\\/]$/, '');
 
 export function createApp(databaseFile = getDatabaseFile(), options: AppOptions = {}) {
   const ollamaHost = resolveOllamaHost(options.ollamaHost);
@@ -67,11 +75,20 @@ export function createApp(databaseFile = getDatabaseFile(), options: AppOptions 
 
   const session = createLocalSession();
   const runs = createRunStore(database);
+  const environment = options.environment ?? freshEnvironment;
   const workspaces = createWorkspaceStore(database);
   registerWorkspaceRoutes(app, workspaces, session);
   registerTerminalRoutes(app, session, {
     workspaceDirectory: (id) => workspaces.list().find((workspace) => workspace.id === id)?.directory ?? null,
-    openTerminal: options.openTerminal ?? ((directory, command) => openTerminal(directory, command)),
+    openTerminal: options.openTerminal ?? (async (directory, command) => openTerminal(directory, command, await environment())),
+    aiccDirectory,
+  });
+  registerSetupRoutes(app, session, {
+    platform: (['win32', 'darwin'].includes(process.platform) ? process.platform : 'linux') as TerminalPlatform,
+    aiccDirectory,
+    ollamaHost,
+    environment,
+    userVariables: options.environment ? async () => null : userVariables,
   });
   registerRunRoutes(app, runs, session);
   registerConversationRoutes(app, createConversationStore(database), session);

@@ -340,6 +340,35 @@ export const TERMINAL_COMMANDS = {
   'ollama-list': { label: 'Lista modeli Ollama', command: { win32: 'ollama list', darwin: 'ollama list', linux: 'ollama list' } },
   'ollama-ps': { label: 'Modele w pamięci', command: { win32: 'ollama ps', darwin: 'ollama ps', linux: 'ollama ps' } },
   'ollama-run': { label: 'Rozmowa z modelem w terminalu', command: { win32: 'ollama run {model}', darwin: 'ollama run {model}', linux: 'ollama run {model}' }, model: true },
+  'ollama-version': { label: 'Wersja Ollama', command: { win32: 'ollama --version', darwin: 'ollama --version', linux: 'ollama --version' } },
+  'ollama-install': {
+    label: 'Instalacja Ollama',
+    command: { win32: 'winget install --id Ollama.Ollama -e', linux: 'curl -fsSL https://ollama.com/install.sh | sh' },
+    confirm: true,
+  },
+  'ollama-env': {
+    label: 'Zmienne Ollama dla VRAM',
+    command: {
+      win32: 'setx OLLAMA_FLASH_ATTENTION 1; setx OLLAMA_KV_CACHE_TYPE q8_0',
+      darwin: 'launchctl setenv OLLAMA_FLASH_ATTENTION 1; launchctl setenv OLLAMA_KV_CACHE_TYPE q8_0',
+      linux: 'sudo mkdir -p /etc/systemd/system/ollama.service.d && printf \'[Service]\\nEnvironment="OLLAMA_FLASH_ATTENTION=1"\\nEnvironment="OLLAMA_KV_CACHE_TYPE=q8_0"\\n\' | sudo tee /etc/systemd/system/ollama.service.d/aicc.conf && sudo systemctl daemon-reload && sudo systemctl restart ollama',
+    },
+    confirm: true,
+  },
+  'codex-install': { label: 'Instalacja Codex', command: { win32: 'npm install -g @openai/codex', darwin: 'npm install -g @openai/codex', linux: 'npm install -g @openai/codex' } },
+  'codex-login': { label: 'Logowanie do Codex', command: { win32: 'codex login', darwin: 'codex login', linux: 'codex login' } },
+  'claude-install': {
+    label: 'Instalacja Claude Code',
+    command: { win32: 'irm https://claude.ai/install.ps1 | iex', darwin: 'curl -fsSL https://claude.ai/install.sh | bash', linux: 'curl -fsSL https://claude.ai/install.sh | bash' },
+    confirm: true,
+  },
+  'claude-login': { label: 'Logowanie do Claude Code', command: { win32: 'claude auth login', darwin: 'claude auth login', linux: 'claude auth login' } },
+  'desktop-shortcut': {
+    label: 'Skrót AICC na pulpicie',
+    command: {
+      win32: "$s = (New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop') + '\\AI Command Center.lnk'); $s.TargetPath = '{node}'; $s.Arguments = 'apps\\control-plane\\dist\\app-launcher.js'; $s.WorkingDirectory = '{aiccDir}'; $s.WindowStyle = 7; $s.Save(); 'Skrót utworzony na pulpicie.'",
+    },
+  },
 } satisfies Record<string, TerminalCommand>;
 export type TerminalCommandId = keyof typeof TERMINAL_COMMANDS;
 
@@ -355,9 +384,25 @@ export interface TerminalRequest {
 export type TerminalResult = { state: 'opened'; terminal: string } | { state: 'copy'; command: string | null; directory: string };
 
 /** The command text for this system, or null when the catalogue has none for it. */
-export function terminalCommandText(id: TerminalCommandId, platform: TerminalPlatform, model?: string): string | null {
+export function terminalCommandText(id: TerminalCommandId, platform: TerminalPlatform, model?: string, aiccDirectory = '', node = ''): string | null {
   const entry: TerminalCommand = TERMINAL_COMMANDS[id];
   const text = entry.command[platform];
   if (!text) return null;
-  return entry.model ? text.replace('{model}', model ?? '') : text;
+  return (entry.model ? text.replace('{model}', model ?? '') : text).replace('{aiccDir}', aiccDirectory.replaceAll("'", "''")).replace('{node}', node.replaceAll("'", "''"));
+}
+
+/** What the setup guides check on the computer AICC runs on. */
+export const SETUP_PATH = '/api/v1/setup';
+export type SetupCheckId = 'ollama-installed' | 'ollama-running' | 'ollama-env' | 'codex-found' | 'claude-found' | 'desktop-shortcut';
+export interface SetupCheck {
+  /** `unknown` when AICC cannot read it on this system, never a guess. */
+  state: 'ok' | 'missing' | 'unknown';
+  detail: string | null;
+}
+export interface SetupState {
+  platform: TerminalPlatform;
+  /** The AICC checkout the desktop shortcut starts, and the Node.js that runs it. */
+  aiccDirectory: string;
+  node: string;
+  checks: Record<SetupCheckId, SetupCheck>;
 }

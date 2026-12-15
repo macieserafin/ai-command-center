@@ -48,7 +48,7 @@ export function codexEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.P
  * with the ChatGPT or Codex app on macOS. Returns null when Codex is not installed.
  */
 export function resolveCodexExecutable(env: NodeJS.ProcessEnv = process.env): string | null {
-  return findExecutable('AICC_CODEX_PATH', 'codex', bundledExecutables, env);
+  return findExecutable('AICC_CODEX_PATH', 'codex', bundledExecutables, env, '@openai/codex/bin/codex.js');
 }
 
 function tomlKey(name: string): string {
