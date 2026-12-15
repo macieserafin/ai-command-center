@@ -17,8 +17,9 @@ export function ollamaHost(value: string | undefined = process.env.AICC_OLLAMA_H
   return url.origin;
 }
 
-function timedFetch(timeoutMs: number): typeof fetch {
-  return (input, init) => fetch(input, { ...init, signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(init?.signal ? [init.signal] : [])]) });
+/** Let the caller close the HTTP request even before the SDK has returned a stream. */
+function cancellableFetch(signal: AbortSignal): typeof fetch {
+  return (input, init) => fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal });
 }
 
 function count(value: unknown): number | null {
@@ -26,7 +27,7 @@ function count(value: unknown): number | null {
 }
 
 export async function checkOllama(host: string, timeoutMs = 3000): Promise<ProviderStatus> {
-  const client = new Ollama({ host, fetch: timedFetch(timeoutMs) });
+  const client = new Ollama({ host, fetch: cancellableFetch(AbortSignal.timeout(timeoutMs)) });
   const base = { id: 'ollama' as const, name: 'Ollama', demo: false, mode: 'HTTP · loopback', profile: 'P0 · bez narzędzi', checkedAt: new Date().toISOString() };
   try {
     const [{ version }, { models }] = await Promise.all([client.version(), client.list()]);
@@ -83,20 +84,28 @@ interface ChatInput {
 /**
  * Streams one chat turn and reports it as worker outputs.
  * - failed: Ollama refused the request or was unreachable, so no inference ran.
- * - interrupted: the stream ended without `done` or was aborted by AICC. Aborting closes the HTTP
- *   connection (transport); whether the server finished the inference is unknown.
+ * - cancelled: the caller requested a stop and the local HTTP request was aborted.
+ * - interrupted: the stream ended without `done` and the inference outcome is unknown.
  * A reasoning model streams `message.thinking` (or `<think>…</think>` at the start of the answer) before
  * the answer: it is reported as `thinking`, apart from the answer, with the stage and its length as steps.
  */
 export async function runOllamaChat(input: ChatInput, emit: (output: WorkerOutput) => void, signal: AbortSignal): Promise<void> {
-  const client = new Ollama({ host: input.host });
-  let stream: AsyncIterable<Record<string, unknown>> & { abort(): void };
+  if (signal.aborted) {
+    emit({ kind: 'cancelled', message: 'Anulowano przed wysłaniem żądania do Ollamy.' });
+    return;
+  }
+  const client = new Ollama({ host: input.host, fetch: cancellableFetch(signal) });
+  let stream: AsyncIterable<Record<string, unknown>>;
   try {
     stream = await client.chat({ model: input.model, messages: [
       ...(input.history ?? []).map((message) => ({ role: message.role, content: historyNote(message) })),
       { role: 'user', content: input.prompt },
     ], stream: true }) as unknown as typeof stream;
   } catch (error) {
+    if (signal.aborted && error === signal.reason) {
+      emit({ kind: 'cancelled', message: 'Anulowano. AICC zamknęło połączenie z Ollama przed otrzymaniem odpowiedzi.' });
+      return;
+    }
     const status = (error as { status_code?: unknown }).status_code;
     if (status === 404) emit({ kind: 'failed', message: `Model ${input.model} nie jest zainstalowany w Ollama. Pobierz go poleceniem \`ollama pull ${input.model}\`.` });
     else if (typeof status === 'number') emit({ kind: 'failed', message: `Ollama odrzuciło żądanie (${status}): ${(error as Error).message}` });
@@ -104,10 +113,6 @@ export async function runOllamaChat(input: ChatInput, emit: (output: WorkerOutpu
     return;
   }
 
-  const abort = () => stream.abort();
-  signal.addEventListener('abort', abort, { once: true });
-  // A stop that came while Ollama was accepting the request fired before this listener existed.
-  if (signal.aborted) abort();
   emit({ kind: 'log', message: `Ollama przyjęło żądanie dla modelu ${input.model}.` });
 
   let pending = '';
@@ -164,8 +169,6 @@ export async function runOllamaChat(input: ChatInput, emit: (output: WorkerOutpu
     emit(signal.aborted
       ? { kind: 'cancelled', message: 'Anulowano. AICC zamknęło połączenie z Ollama; serwer może jeszcze chwilę liczyć, ale nic nie zmienia.' }
       : { kind: 'interrupted', message: `Strumień Ollama został przerwany: ${error instanceof Error ? error.message : 'nieznany błąd'}. Stan inferencji jest nieznany.` });
-  } finally {
-    signal.removeEventListener('abort', abort);
   }
 }
 
@@ -218,14 +221,14 @@ export function thinkTagSplitter() {
 }
 
 /** Starts an Ollama download; the stream reports progress per layer and can be aborted. */
-export function pullOllamaModel(host: string, model: string) {
-  return new Ollama({ host }).pull({ model, stream: true });
+export function pullOllamaModel(host: string, model: string, signal: AbortSignal) {
+  return new Ollama({ host, fetch: cancellableFetch(signal) }).pull({ model, stream: true });
 }
 
 /** Removes an installed model. Returns false when Ollama does not have it. */
 export async function deleteOllamaModel(host: string, model: string): Promise<boolean> {
   try {
-    await new Ollama({ host, fetch: timedFetch(30_000) }).delete({ model });
+    await new Ollama({ host, fetch: cancellableFetch(AbortSignal.timeout(30_000)) }).delete({ model });
     return true;
   } catch (error) {
     if (error instanceof Error && 'status_code' in error && (error as { status_code?: unknown }).status_code === 404) return false;

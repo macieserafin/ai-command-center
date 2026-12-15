@@ -63,8 +63,8 @@ test('the Uncensored page data marks installed catalogue models and lists the ot
   assert.ok(!body.others.some((entry) => entry.name === 'huihui_ai/qwen3.5-abliterated:9b'), 'catalogue models are not listed twice');
 });
 
-async function open(context) {
-  const fake = await startFakeOllama();
+async function open(context, options) {
+  const fake = await startFakeOllama(0, options);
   const directory = await mkdtemp(join(tmpdir(), 'aicc-pull-'));
   const app = createApp(join(directory, 'aicc.sqlite'), {
     ollamaHost: fake.host, codexExecutable: null, claudeExecutable: null,
@@ -142,15 +142,17 @@ test('any installed model can be deleted from the AICC page; an unknown one is n
   assert.equal((await call(MODELS_PATH, { method: 'DELETE', body: JSON.stringify({ model: 'demo-model:latest' }) })).status, 404);
 });
 
-test('a stop that comes before Ollama answers still stops the download, and nothing else may take its place', { timeout: 20000 }, async (context) => {
-  const { fake, call } = await open(context);
+test('a download awaiting HTTP headers owns its slot until stopped and releases its connection', { timeout: 10000 }, async (context) => {
+  const { fake, call, until } = await open(context, { holdHeaders: true });
   const model = 'huihui_ai/deepseek-r1-abliterated:14b';
   assert.equal((await call(PULL_PATH, { method: 'POST', body: JSON.stringify({ model }) })).status, 202);
+  await context.waitFor(() => fake.state.pulls.includes(model));
+  assert.equal((await call(PULL_PATH, { method: 'POST', body: JSON.stringify({ model: MODEL_CATALOG[0].model }) })).status, 409);
   assert.equal((await call(PULL_PATH, { method: 'DELETE', body: '{}' })).status, 202);
-  await new Promise((resolve) => setTimeout(resolve, 1200));
-  assert.equal((await call(PULL_PATH)).body.state, 'cancelled', 'a late stream does not bring the download back');
+  await context.waitFor(() => fake.state.abandonedPulls === 1);
+  assert.equal((await until((current) => current.state === 'cancelled')).model, model);
   assert.ok(!(await call(UNCENSORED_PATH)).body.models.find((entry) => entry.model === model).installed, 'the model was not downloaded');
-  assert.equal(fake.state.abandonedPulls, 1);
+  assert.deepEqual(fake.state.pulls, [model]);
 });
 
 test('the download events end at once when nothing is downloading', { timeout: 20000 }, async (context) => {
