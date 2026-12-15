@@ -10,15 +10,15 @@ export class GitReadError extends Error {
   }
 }
 
-async function hasGitMarker(directory: string): Promise<boolean> {
+async function repositoryRoot(directory: string): Promise<string | null> {
   try {
     await lstat(join(directory, '.git'));
-    return true;
+    return directory;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new GitReadError();
   }
   const parent = dirname(directory);
-  return parent !== directory && hasGitMarker(parent);
+  return parent === directory ? null : repositoryRoot(parent);
 }
 
 type Git = (args: string[]) => Promise<string>;
@@ -36,7 +36,8 @@ const line = (output: string) => output.replace(/\r?\n$/, '');
 
 /** Use the original repository only to locate its metadata. Commands that read the worktree run with trusted config. */
 export async function withProjectGit<T>(directory: string, read: (git: Git, prefix: string, head: string | null) => Promise<T>): Promise<T | null> {
-  if (!await hasGitMarker(directory)) return null;
+  const worktree = await repositoryRoot(directory);
+  if (worktree === null) return null;
   const executable = findExecutable(null, 'git', []);
   if (!executable || !isAbsolute(executable)) throw new GitReadError();
   const temporary = await mkdtemp(join(tmpdir(), 'aicc-git-'));
@@ -46,10 +47,11 @@ export async function withProjectGit<T>(directory: string, read: (git: Git, pref
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(temporary, 'global-config'), GIT_ATTR_NOSYSTEM: '1',
       GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0',
     });
-    const discover = reader(executable, directory, env);
+    // Keep the worktree rooted at the marker AICC found even if local config names a different one.
+    const discover = reader(executable, directory, { ...env, GIT_WORK_TREE: worktree });
     const locate = async (option: string) => line(await discover(['rev-parse', '--path-format=absolute', option]));
-    const [worktree, gitDirectory, common, format, head] = await Promise.all([
-      locate('--show-toplevel'), locate('--absolute-git-dir'), locate('--git-common-dir'), locate('--show-object-format'),
+    const [gitDirectory, common, format, head] = await Promise.all([
+      locate('--absolute-git-dir'), locate('--git-common-dir'), locate('--show-object-format'),
       discover(['rev-parse', '--verify', '-q', 'HEAD']).then(line).catch((error: GitReadError) => {
         if (error.code === 1) return null; // Unborn branch.
         throw error;

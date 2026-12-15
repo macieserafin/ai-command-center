@@ -154,7 +154,7 @@ test('a Git error is reported to the client instead of showing an empty diff', {
 });
 
 test('the Git reader ignores project settings for subprocesses and does not lock or rewrite the index', { timeout: 30000 }, async (context) => {
-  const { call, workspace, project } = await open(context, repository);
+  const { call, workspace, project, root } = await open(context, repository);
   const gitDir = join(project, '.git');
   const index = join(gitDir, 'index');
   const originalIndex = await readFile(index);
@@ -162,6 +162,7 @@ test('the Git reader ignores project settings for subprocesses and does not lock
   git(project, 'config', 'core.fsmonitor', 'aicc-test-unavailable-monitor');
   git(project, 'config', 'diff.fixture.textconv', 'aicc-test-unavailable-textconv');
   git(project, 'config', 'filter.fixture.clean', 'aicc-test-unavailable-filter');
+  git(project, 'config', 'core.worktree', root);
   await writeFile(join(project, '.gitattributes'), 'README.md diff=fixture filter=fixture\n');
   await writeFile(join(project, 'README.md'), 'zmiana\n');
   await writeFile(join(gitDir, 'index.lock'), 'another process owns this lock');
