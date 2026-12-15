@@ -101,6 +101,7 @@ export async function previewFile(directory: string, path: string): Promise<Prev
   const { paths } = await listPaths(directory);
   if (!place || !paths.includes(normalised)) return 'missing';
   if (isLockedPath(place.relativePath)) return 'locked';
+  if (!paths.includes(place.relativePath)) return 'missing';
   const info = await stat(place.real);
   if (!info.isFile()) return 'missing';
   return { path: normalised, size: info.size, ...(await readText(place.real, info)) };

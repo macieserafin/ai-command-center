@@ -70,7 +70,7 @@ test('the file tree lists what Git tracks or would track, with secrets locked', 
 });
 
 test('a preview shows text up to 1 MB and never a secret, an ignored file or a path outside', { timeout: 30000 }, async (context) => {
-  const { preview, project, root } = await open(context, repository);
+  const { preview, root } = await open(context, repository);
   const readme = await preview('README.md');
   assert.equal(readme.status, 200);
   assert.deepEqual({ kind: readme.body.kind, content: readme.body.content }, { kind: 'text', content: 'pierwsza\ndruga\ntrzecia\n' });
@@ -84,18 +84,28 @@ test('a preview shows text up to 1 MB and never a secret, an ignored file or a p
   assert.equal((await preview('../aicc.sqlite')).status, 403);
   assert.equal((await preview(join(root, 'aicc.sqlite'))).status, 403);
   assert.equal((await preview('brak.txt')).status, 404);
+});
+
+test('a preview follows only links to listed, non-secret files in this project', { timeout: 30000 }, async (context) => {
+  const { preview, project, root } = await open(context, repository);
   await writeFile(join(root, 'poza.txt'), 'poza projektem\n');
-  let linked = true;
   try {
-    await symlink(join(root, 'poza.txt'), join(project, 'link.txt'));
-  } catch {
-    linked = false; // Windows without the symlink privilege
+    await symlink(join(root, 'poza.txt'), join(project, 'link.txt'), 'file');
+  } catch (error) {
+    if (process.platform !== 'win32' || error.code !== 'EPERM') throw error;
+    return context.skip('Windows runner does not have the symlink privilege');
   }
-  if (linked) {
-    const outside = await preview('link.txt');
-    assert.equal(outside.status, 403);
-    assert.ok(!JSON.stringify(outside.body).includes('poza projektem'));
-  }
+  const outside = await preview('link.txt');
+  assert.equal(outside.status, 403);
+  assert.ok(!JSON.stringify(outside.body).includes('poza projektem'));
+  await symlink('README.md', join(project, 'allowed.txt'), 'file');
+  await symlink('.env', join(project, 'hidden.txt'), 'file');
+  await symlink('ignored/ukryty.txt', join(project, 'ignored.txt'), 'file');
+  assert.equal((await preview('allowed.txt')).body.content, 'pierwsza\ndruga\ntrzecia\n');
+  assert.equal((await preview('hidden.txt')).status, 403);
+  const ignored = await preview('ignored.txt');
+  assert.equal(ignored.status, 404);
+  assert.ok(!JSON.stringify(ignored.body).includes('nie pokazywać'));
 });
 
 test('changes against HEAD include paths with spaces and omit all details of secrets', { timeout: 30000 }, async (context) => {
