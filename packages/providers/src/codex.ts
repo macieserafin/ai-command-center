@@ -344,6 +344,8 @@ export async function runCodexTurn(input: TurnInput, emit: (output: WorkerOutput
       const started = record(await server.rpc.request('turn/start', {
         threadId,
         input: [{ type: 'text', text: input.prompt, text_elements: [] }],
+        // Reasoning summaries feed the "Proces myślowy" block; "auto" lets Codex pick their length.
+        summary: 'auto',
       }));
       turnId = String(record(started.turn).id);
       const early = finished.get(turnId);

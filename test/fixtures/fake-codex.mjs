@@ -154,6 +154,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           : { type: 'readOnly', networkAccess: false },
       });
     case 'turn/start': {
+      note({ turnStart: params });
       const turnId = `turn-${++turnCount}`;
       reply({ turn: { id: turnId, status: 'inProgress', items: [] } });
       void runTurn(params.threadId, turnId, params.input[0].text);

@@ -205,8 +205,10 @@ async function controlPlaneRun(app, workspace) {
 }
 
 test('Codex reasoning summaries become the reasoning, streamed or sent whole, apart from the answer', { timeout: 15000 }, async (context) => {
-  const { workspace } = await setup(context);
+  const { workspace, observed } = await setup(context);
   const outputs = await turn(workspace, 'pomyśl i opisz projekt');
   assert.equal(outputs.filter((output) => output.kind === 'thinking').map((output) => output.message).join(''), 'Czytam README.\n\nPotem odpowiem.');
   assert.equal(answer(outputs), 'Plik README zawiera opis projektu.\n\nGotowe.');
+  const { turnStart } = (await observed()).find((entry) => entry.turnStart);
+  assert.equal(turnStart.summary, 'auto', 'AICC asks for reasoning summaries even when the user turned them off');
 });
