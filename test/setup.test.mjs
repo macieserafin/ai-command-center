@@ -39,6 +39,17 @@ test('reg query output becomes variables; PATH joins machine and user parts and 
   assert.equal(env.TEMP, 'C:\\Users\\jan\\AppData\\Local\\Temp');
 });
 
+test('Windows refresh preserves explicit provider configuration and retains PATH if the registry has none', () => {
+  const env = windowsEnvironment(
+    { PATH: 'C:\\local-bin', AICC_CODEX_PATH: 'C:\\local-bin\\codex.exe', CODEX_HOME: 'C:\\test-profile' },
+    { Codex_Home: 'C:\\other-profile' },
+    { AICC_CODEX_PATH: 'C:\\another-bin\\codex.exe', OLLAMA_FLASH_ATTENTION: '1' },
+  );
+  assert.deepEqual(env, {
+    PATH: 'C:\\local-bin', AICC_CODEX_PATH: 'C:\\local-bin\\codex.exe', CODEX_HOME: 'C:\\test-profile', OLLAMA_FLASH_ATTENTION: '1',
+  });
+});
+
 test('a provider found after startup can be checked and used without restarting AICC', { timeout: 15000 }, async (context) => {
   const directory = await mkdtemp(join(tmpdir(), 'aicc-setup-run-'));
   const env = { ...process.env, PATH: directory, Path: directory, AICC_CODEX_PATH: undefined, CODEX_HOME: directory };
