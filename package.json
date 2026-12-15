@@ -10,6 +10,7 @@
   "scripts": {
     "build": "pnpm -r run build",
     "start": "pnpm --filter @aicc/control-plane start",
+    "app": "pnpm --filter @aicc/control-plane app",
     "database": "node apps/control-plane/dist/database-cli.js",
     "test": "pnpm build && node --test test/*.test.mjs",
     "test:e2e": "pnpm build && playwright test",

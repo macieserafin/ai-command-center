@@ -5,6 +5,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
+    "app": "node dist/app-launcher.js",
     "database": "node dist/database-cli.js"
   },
   "dependencies": {
