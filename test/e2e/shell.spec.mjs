@@ -299,11 +299,67 @@ test('narrow screen keeps navigation and content within the viewport', async ({ 
 
 test('a run that is thinking still shows its status and can be cancelled', async ({ page }) => {
   await openTasks(page);
+  // The test provider knows "pomyśl" and "wolno"; without a pick the first ready agent would get the task.
+  await page.getByLabel('Agent', { exact: true }).selectOption('demo');
   await page.getByLabel('Zadanie', { exact: true }).fill('pomyśl wolno');
   await page.getByRole('button', { name: 'Uruchom' }).click();
   await expect(page).toHaveURL(/#\/runy\//);
-  await expect(page.getByText(/Model myślał/)).toBeVisible({ timeout: 10000 });
-  await expect(page.getByText('Nieznany')).toHaveCount(0);
+  const head = page.getByRole('region', { name: /^Run / }).locator('.card-head');
+  const steps = page.getByRole('list', { name: 'Oś zdarzeń' });
+  await expect(steps).toContainText('Model myśli…', { timeout: 10000 });
+  await expect(head.getByText('W toku', { exact: true })).toBeVisible();
+  await expect(steps).toContainText('Model myślał');
+  await expect(head.getByText('W toku', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Anuluj' }).click();
-  await expect(page.getByText('Anulowany').first()).toBeVisible();
+  await expect(head.getByText('Anulowany', { exact: true })).toBeVisible();
+});
+
+test('the Uncensored page lists the catalogue with install state and fit, and the chat groups those models', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Uncensored' }).click();
+  await expect(page).toHaveURL(/#\/uncensored$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Uncensored' })).toBeVisible();
+  const catalogue = page.getByRole('list', { name: 'Katalog modeli' });
+  await expect(catalogue.getByRole('listitem')).toHaveCount(8);
+  const light = catalogue.getByRole('listitem').filter({ hasText: 'Qwen 3.5 9B Abliterated' });
+  await expect(light).toContainText('Zainstalowany');
+  await expect(light).toContainText('myśli');
+  await expect(catalogue.getByRole('listitem').filter({ hasText: 'Mistral Small 24B Abliterated' })).toContainText('Do pobrania');
+  await expect(page.getByRole('region', { name: 'Inne zainstalowane modele' })).toContainText('demo-model:latest');
+
+  await page.goto('/#/');
+  const start = page.getByRole('region', { name: 'Nowy czat' });
+  await start.getByLabel('Agent', { exact: true }).selectOption('ollama');
+  const group = start.getByLabel('Model', { exact: true }).locator('optgroup[label="Uncensored"]');
+  await expect(group.locator('option')).toHaveText(['Qwen 3.5 9B Abliterated']);
+});
+
+test('a catalogue model downloads with progress, then deletes after a confirmation', async ({ page }) => {
+  await page.goto('/#/uncensored');
+  const catalogue = page.getByRole('list', { name: 'Katalog modeli' });
+  const card = catalogue.getByRole('listitem').filter({ hasText: 'Qwen 3 14B Abliterated' });
+  await expect(card).toContainText('Do pobrania');
+  await card.getByRole('button', { name: 'Pobierz' }).click();
+  await expect(card).toContainText('Zainstalowany', { timeout: 15000 });
+
+  await card.getByRole('button', { name: 'Usuń' }).click();
+  const confirm = page.getByRole('dialog', { name: 'Usunąć model?' });
+  await expect(confirm).toContainText('huihui_ai/qwen3-abliterated:14b');
+  await expect(confirm).toContainText('Nie da się tego cofnąć');
+  await confirm.getByRole('button', { name: 'Anuluj' }).click();
+  await expect(card).toContainText('Zainstalowany');
+  await card.getByRole('button', { name: 'Usuń' }).click();
+  await confirm.getByRole('button', { name: 'Usuń model' }).click();
+  await expect(card).toContainText('Do pobrania');
+});
+
+test('a slow download shows its progress and can be stopped', async ({ page }) => {
+  await page.goto('/#/uncensored');
+  const card = page.getByRole('list', { name: 'Katalog modeli' }).getByRole('listitem').filter({ hasText: 'Mistral Small 24B Abliterated' });
+  await card.getByRole('button', { name: 'Pobierz' }).click();
+  await expect(card.getByRole('progressbar')).toBeVisible();
+  await expect(card).toContainText(/Pobieranie \d+ %/);
+  await card.getByRole('button', { name: 'Przerwij' }).click();
+  await expect(card).toContainText('Pobieranie przerwane');
+  await expect(card.getByRole('button', { name: 'Pobierz' })).toBeEnabled();
 });

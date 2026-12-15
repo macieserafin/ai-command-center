@@ -1,5 +1,5 @@
-import { PROVIDERS_PATH } from '@aicc/contracts';
-import type { ProviderId, ProviderStatus } from '@aicc/contracts';
+import { MODEL_CATALOG, PROVIDERS_PATH } from '@aicc/contracts';
+import type { ProviderId, ProviderModel, ProviderStatus } from '@aicc/contracts';
 import { useEffect, useId, useState } from 'react';
 import { api } from './api';
 import type { Resource } from './resource';
@@ -133,7 +133,7 @@ export function AgentPicker({ providers, provider, model, onProvider, onModel, n
             <label className="visually-hidden" htmlFor={modelId}>Model</label>
             <select id={modelId} value={choice.selectedModel} onChange={(event) => onModel(event.target.value)} disabled={!choice.ready}>
               {choice.allowDefault && <option value="">Model domyślny</option>}
-              {models.map((candidate) => <option key={candidate.name} value={candidate.name}>{candidate.name}</option>)}
+              {provider === 'ollama' ? <OllamaOptions models={models} /> : models.map((candidate) => <option key={candidate.name} value={candidate.name}>{candidate.name}</option>)}
             </select>
           </>
         )}
@@ -152,5 +152,23 @@ export function AgentPicker({ providers, provider, model, onProvider, onModel, n
         </div>
       )}
     </div>
+  );
+}
+
+/** Ollama models: the Uncensored catalogue first under friendly names, the rest under their own names. */
+function OllamaOptions({ models }: { models: ProviderModel[] }) {
+  const catalogue = MODEL_CATALOG.filter((entry) => models.some((model) => model.name === entry.model));
+  const rest = models.filter((model) => !MODEL_CATALOG.some((entry) => entry.model === model.name));
+  return (
+    <>
+      {catalogue.length > 0 && (
+        <optgroup label="Uncensored">
+          {catalogue.map((entry) => <option key={entry.model} value={entry.model}>{entry.name}</option>)}
+        </optgroup>
+      )}
+      {rest.length > 0 && (catalogue.length > 0
+        ? <optgroup label="Inne modele">{rest.map((model) => <option key={model.name} value={model.name}>{model.name}</option>)}</optgroup>
+        : rest.map((model) => <option key={model.name} value={model.name}>{model.name}</option>))}
+    </>
   );
 }

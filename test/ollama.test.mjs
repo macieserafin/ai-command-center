@@ -99,14 +99,14 @@ test('cancelling closes the transport and confirms the stop', async (context) =>
   const fake = await startFakeOllama();
   context.after(fake.close);
   const controller = new AbortController();
-  const running = chat(fake.host, 'slow:latest', controller.signal);
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  const outputs = [];
+  const running = runOllamaChat({ host: fake.host, model: 'slow:latest', prompt: 'hej' }, (event) => outputs.push(event), controller.signal);
+  await context.waitFor(() => outputs.some((event) => event.kind === 'log'));
   controller.abort();
-  const outputs = await running;
+  await running;
   assert.equal(outputs.at(-1).kind, 'cancelled');
   assert.match(outputs.at(-1).message, /zamknęło połączenie z Ollama/);
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(fake.state.closedStreams, 1, 'the HTTP stream was closed on the server side');
+  await context.waitFor(() => fake.state.closedStreams === 1);
 });
 
 test('a stream that breaks before done is interrupted, not failed', async (context) => {
@@ -176,4 +176,27 @@ test('control plane runs an Ollama task end to end and reports providers', { tim
   const timedOut = await settled(slow.id);
   assert.equal(timedOut.status, 'interrupted');
   assert.equal(timedOut.usage, null);
+});
+
+test('cancelling while Ollama withholds headers closes the request and confirms cancellation', { timeout: 10000 }, async (context) => {
+  const fake = await startFakeOllama(0, { holdHeaders: true });
+  context.after(fake.close);
+  const controller = new AbortController();
+  const outputs = [];
+  const running = runOllamaChat({ host: fake.host, model: 'slow:latest', prompt: 'x', history: [] }, (output) => {
+    outputs.push(output);
+  }, controller.signal);
+  await context.waitFor(() => fake.state.chats === 1);
+  controller.abort();
+  await context.waitFor(() => fake.state.closedStreams === 1);
+  await running;
+  assert.deepEqual(outputs.map((output) => output.kind), ['cancelled']);
+});
+
+test('an already cancelled chat never reaches Ollama', async (context) => {
+  const fake = await startFakeOllama();
+  context.after(fake.close);
+  const outputs = await chat(fake.host, 'demo-model:latest', AbortSignal.abort());
+  assert.deepEqual(outputs.map((output) => output.kind), ['cancelled']);
+  assert.equal(fake.state.chats, 0);
 });

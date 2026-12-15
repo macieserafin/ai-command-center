@@ -236,3 +236,86 @@ export function isControlPlaneHealth(value: unknown): value is typeof CONTROL_PL
     value.status === CONTROL_PLANE_HEALTH.status
   );
 }
+
+export const UNCENSORED_PATH = '/api/v1/uncensored';
+
+/** A local model from the Uncensored catalogue; names checked in the Ollama registry on 15.12.2026. */
+export interface CatalogModel {
+  /** Friendly name shown in AICC. */
+  name: string;
+  /** The Ollama model name to pull and run. */
+  model: string;
+  purpose: string;
+  /** Whether the model streams reasoning before the answer. */
+  thinks: boolean;
+  /** Approximate download size; an installed model shows its real size from Ollama. */
+  sizeGb: number;
+}
+
+export const MODEL_CATALOG: readonly CatalogModel[] = [
+  { name: 'Qwen 2.5 14B Abliterated', model: 'huihui_ai/qwen2.5-abliterate:14b', purpose: 'Szybki, mieści się w VRAM', thinks: false, sizeGb: 9 },
+  { name: 'Qwen 3 14B Abliterated', model: 'huihui_ai/qwen3-abliterated:14b', purpose: 'Ogólny, dobrze po polsku', thinks: true, sizeGb: 9 },
+  { name: 'Qwen 3.5 35B-A3B Abliterated', model: 'huihui_ai/qwen3.5-abliterated:35b-a3b', purpose: 'Najmocniejszy (MoE)', thinks: true, sizeGb: 23 },
+  { name: 'Mistral Small 24B Abliterated', model: 'huihui_ai/mistral-small-abliterated:24b', purpose: 'Kreatywny, scenariusze', thinks: false, sizeGb: 14 },
+  { name: 'DeepSeek-R1 14B Abliterated', model: 'huihui_ai/deepseek-r1-abliterated:14b', purpose: 'Głęboka analiza', thinks: true, sizeGb: 9 },
+  { name: 'Qwen 3.6 27B Abliterated', model: 'huihui_ai/Qwen3.6-abliterated:27b', purpose: 'Mocny, ogólny', thinks: true, sizeGb: 17 },
+  { name: 'Qwen 3.5 9B Abliterated', model: 'huihui_ai/qwen3.5-abliterated:9b', purpose: 'Lekki i szybki', thinks: true, sizeGb: 6.6 },
+  { name: 'Qwen 2.5 Coder 14B Abliterated', model: 'huihui_ai/qwen2.5-coder-abliterate:14b', purpose: 'Kod', thinks: false, sizeGb: 9 },
+];
+
+/** GPU, its memory and system memory; null where AICC could not check. */
+export interface Hardware {
+  gpu: string | null;
+  vramGb: number | null;
+  ramGb: number | null;
+}
+
+export type FitRating = 'vram' | 'ram' | 'too-big' | 'unknown';
+
+/** VRAM AICC leaves free for the context and the desktop, and RAM it leaves to the system. */
+const VRAM_SPARE_GB = 1.5;
+const RAM_SPARE_GB = 8;
+
+/** Whether a model of this size fits in VRAM, spills partly to RAM (slower), or is too big; unknown without a VRAM reading. */
+export function fitRating(sizeGb: number, hardware: Hardware): FitRating {
+  if (hardware.vramGb === null) return 'unknown';
+  if (sizeGb <= hardware.vramGb - VRAM_SPARE_GB) return 'vram';
+  if (hardware.ramGb !== null && sizeGb <= hardware.vramGb + hardware.ramGb - RAM_SPARE_GB) return 'ram';
+  return hardware.ramGb === null ? 'unknown' : 'too-big';
+}
+
+export interface CatalogStatus extends CatalogModel {
+  installed: boolean;
+  /** The real size of an installed model, else the catalogue estimate. */
+  sizeBytes: number;
+  fit: FitRating;
+}
+
+/** What the Uncensored page shows. */
+export interface UncensoredState {
+  hardware: Hardware;
+  ollama: ProviderStatus['state'];
+  models: CatalogStatus[];
+  /** Installed Ollama models outside the catalogue. */
+  others: ProviderModel[];
+}
+
+/** The model download: GET its state, POST to start, DELETE to stop. */
+export const PULL_PATH = '/api/v1/uncensored/pull';
+/** SSE with every change of the download state. */
+export const PULL_EVENTS_PATH = '/api/v1/uncensored/pull/events';
+/** DELETE with `{ model }` removes an installed Ollama model. */
+export const MODELS_PATH = '/api/v1/uncensored/models';
+
+/** The one model download AICC runs at a time; it lives in memory and is gone after a restart. */
+export interface PullState {
+  model: string;
+  state: 'pulling' | 'done' | 'failed' | 'cancelled';
+  /** Ollama's own step, e.g. "pulling manifest". */
+  status: string;
+  completedBytes: number | null;
+  totalBytes: number | null;
+  /** Null until Ollama reports the sizes. */
+  percent: number | null;
+  error: string | null;
+}
