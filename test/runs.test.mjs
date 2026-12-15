@@ -210,6 +210,7 @@ test('the v10 migration keeps the events of a v9 database, their ids and the ind
     DROP TABLE run_events;
     ALTER TABLE run_events_v9 RENAME TO run_events;
     CREATE INDEX run_events_by_run ON run_events (run_id, id);
+    DROP TABLE model_settings;
     PRAGMA user_version = 9;
   `);
   current.close();
