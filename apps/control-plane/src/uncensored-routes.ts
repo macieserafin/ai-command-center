@@ -1,8 +1,11 @@
-import { fitRating, MODEL_CATALOG, UNCENSORED_PATH } from '@aicc/contracts';
+import { fitRating, MODEL_CATALOG, MODEL_PATTERN, MODELS_PATH, PULL_EVENTS_PATH, PULL_PATH, UNCENSORED_PATH } from '@aicc/contracts';
 import type { Hardware, UncensoredState } from '@aicc/contracts';
-import { checkOllama } from '@aicc/providers';
+import { checkOllama, deleteOllamaModel } from '@aicc/providers';
+import { PassThrough } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
+import { checkMutationOrigin } from './local-session.js';
 import type { createLocalSession } from './local-session.js';
+import { createModelPull } from './model-pull.js';
 
 const GB = 1024 ** 3;
 
@@ -27,5 +30,69 @@ export function registerUncensoredRoutes(
       others: ollama.models.filter((model) => !MODEL_CATALOG.some((entry) => entry.model === model.name)),
     };
     return reply.header('Cache-Control', 'no-store').send(state);
+  });
+
+  const pull = createModelPull(options.ollamaHost);
+  const guard = (request: Parameters<typeof session.accept>[0], reply: Parameters<typeof session.accept>[1]) =>
+    checkMutationOrigin(request, reply) ?? session.accept(request, reply);
+  const modelBody = {
+    body: { type: 'object', additionalProperties: false, required: ['model'], properties: { model: { type: 'string', pattern: MODEL_PATTERN } } },
+  };
+
+  app.get(PULL_PATH, async (request, reply) => {
+    const blocked = session.accept(request, reply);
+    if (blocked) return blocked;
+    return reply.header('Cache-Control', 'no-store').send(JSON.stringify(pull.get()));
+  });
+
+  app.post<{ Body: { model: string } }>(PULL_PATH, { schema: modelBody }, async (request, reply) => {
+    const blocked = guard(request, reply);
+    if (blocked) return blocked;
+    if (!MODEL_CATALOG.some((entry) => entry.model === request.body.model)) return reply.code(400).send({ error: 'Only catalogue models can be pulled' });
+    if (!pull.start(request.body.model)) return reply.code(409).send({ error: 'Another model is downloading' });
+    return reply.code(202).send(pull.get());
+  });
+
+  app.delete(PULL_PATH, async (request, reply) => {
+    const blocked = guard(request, reply);
+    if (blocked) return blocked;
+    if (!pull.stop()) return reply.code(409).send({ error: 'Nothing is downloading' });
+    return reply.code(202).send(pull.get());
+  });
+
+  app.get(PULL_EVENTS_PATH, async (request, reply) => {
+    const blocked = session.accept(request, reply);
+    if (blocked) return blocked;
+    const stream = new PassThrough();
+    const send = (state: unknown) => {
+      if (!stream.destroyed) stream.write(`data: ${JSON.stringify(state)}\n\n`);
+    };
+    const finished = (state: { state: string } | null) => state !== null && state.state !== 'pulling';
+    send(pull.get());
+    if (finished(pull.get())) {
+      stream.end();
+    } else {
+      const stop = pull.listen((state) => {
+        send(state);
+        if (finished(state)) stream.end();
+      });
+      const keepalive = setInterval(() => { if (!stream.destroyed) stream.write(': keepalive\n\n'); }, 15_000);
+      keepalive.unref();
+      stream.once('close', () => { stop(); clearInterval(keepalive); });
+      reply.raw.once('close', () => stream.destroy());
+    }
+    return reply.type('text/event-stream; charset=utf-8').header('Cache-Control', 'no-store').send(stream);
+  });
+
+  app.delete<{ Body: { model: string } }>(MODELS_PATH, { schema: modelBody }, async (request, reply) => {
+    const blocked = guard(request, reply);
+    if (blocked) return blocked;
+    if (pull.get()?.state === 'pulling' && pull.get()?.model === request.body.model) return reply.code(409).send({ error: 'The model is downloading' });
+    try {
+      if (!await deleteOllamaModel(options.ollamaHost, request.body.model)) return reply.code(404).send({ error: 'Model not found' });
+    } catch {
+      return reply.code(502).send({ error: 'Ollama did not delete the model' });
+    }
+    return reply.send({ deleted: request.body.model });
   });
 }

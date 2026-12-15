@@ -1,7 +1,9 @@
-import { UNCENSORED_PATH } from '@aicc/contracts';
-import type { CatalogStatus, FitRating, Hardware, UncensoredState } from '@aicc/contracts';
-import { api } from './api';
+import { MODELS_PATH, PULL_EVENTS_PATH, PULL_PATH, UNCENSORED_PATH } from '@aicc/contracts';
+import type { CatalogStatus, FitRating, Hardware, PullState, UncensoredState } from '@aicc/contracts';
+import { useEffect, useId, useRef, useState } from 'react';
+import { api, ApiError } from './api';
 import { ErrorNotice, Loading, useResource } from './resource';
+import { Command } from './settings';
 
 const GB = 1024 ** 3;
 
@@ -25,23 +27,150 @@ function HardwareLine({ hardware }: { hardware: Hardware }) {
   );
 }
 
-function ModelCard({ model }: { model: CatalogStatus }) {
+/** The current download, kept live over SSE while it runs. */
+function usePull(onFinished: () => void) {
+  const [pull, setPull] = useState<PullState | null>(null);
+  const [watching, setWatching] = useState(0);
+  const finished = useRef(onFinished);
+  finished.current = onFinished;
+  useEffect(() => {
+    let active = true;
+    void api<PullState | null>(PULL_PATH).then((state) => { if (active) setPull(state); }, () => undefined);
+    const source = new EventSource(PULL_EVENTS_PATH);
+    source.onmessage = (event) => {
+      const state = JSON.parse(event.data) as PullState | null;
+      setPull(state);
+      if (state && state.state !== 'pulling') {
+        source.close();
+        finished.current();
+      }
+    };
+    source.onerror = () => source.close();
+    return () => { active = false; source.close(); };
+  }, [watching]);
+  return { pull, watch: () => setWatching((value) => value + 1), setPull };
+}
+
+interface Removal { model: string; sizeBytes: number | null }
+
+function DeleteDialog({ removal, onClose, onDeleted }: { removal: Removal | null; onClose: () => void; onDeleted: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const id = useId();
+  useEffect(() => {
+    if (removal) {
+      setError(null);
+      dialog.current?.showModal();
+    } else {
+      dialog.current?.close();
+    }
+  }, [removal]);
+  async function remove() {
+    if (!removal) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api(MODELS_PATH, { method: 'DELETE', body: JSON.stringify({ model: removal.model }) });
+      onDeleted();
+      onClose();
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'Nieznany błąd.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <dialog ref={dialog} aria-labelledby={`${id}-title`} onClose={onClose}>
+      <h2 id={`${id}-title`}>Usunąć model?</h2>
+      <p><code>{removal?.model}</code> · {formatSize(removal?.sizeBytes ?? null)}</p>
+      <p className="muted small">Nie da się tego cofnąć. Żeby znów go używać, trzeba będzie pobrać go ponownie.</p>
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <div className="actions">
+        <button type="button" className="ghost" onClick={onClose}>Anuluj</button>
+        <button type="button" className="danger" onClick={() => void remove()} disabled={busy}>{busy ? 'Usuwanie…' : 'Usuń model'}</button>
+      </div>
+    </dialog>
+  );
+}
+
+const pullEnd: Record<Exclude<PullState['state'], 'pulling'>, string> = {
+  done: 'Pobrano',
+  failed: 'Pobieranie nie powiodło się',
+  cancelled: 'Pobieranie przerwane',
+};
+
+interface CardProps {
+  model: CatalogStatus;
+  pull: PullState | null;
+  onPull: (model: string) => void;
+  onStop: () => void;
+  onDelete: (removal: Removal) => void;
+}
+
+function ModelCard({ model, pull, onPull, onStop, onDelete }: CardProps) {
+  const mine = pull?.model === model.model ? pull : null;
+  const pulling = mine?.state === 'pulling';
+  const busy = pull?.state === 'pulling';
   return (
     <li className="card model-card">
       <div className="card-head">
         <strong>{model.name}</strong>
-        <span className={`tag ${model.installed ? "tag-installed" : ""}`}>{model.installed ? 'Zainstalowany' : 'Do pobrania'}</span>
+        <span className={`tag ${model.installed ? 'tag-installed' : ''}`}>
+          {pulling ? `Pobieranie ${mine.percent ?? 0} %` : model.installed ? 'Zainstalowany' : 'Do pobrania'}
+        </span>
       </div>
       <p className="small">{model.purpose}{model.thinks && <span className="tag">myśli</span>}</p>
       <p className="muted small"><code>{model.model}</code> · {formatSize(model.sizeBytes)}{!model.installed && ' (ok.)'}</p>
       <p className={`small fit fit-${model.fit}`}>{fitText[model.fit]}</p>
+      {pulling && (
+        <>
+          <progress max={100} value={mine.percent ?? undefined} aria-label={`Pobieranie ${model.name}`} />
+          <p className="muted small" role="status">{mine.status}</p>
+        </>
+      )}
+      {mine && mine.state !== 'pulling' && mine.state !== 'done' && (
+        <p className={`small ${mine.state === 'failed' ? 'field-error' : 'muted'}`} role="status">{pullEnd[mine.state]}{mine.error && `: ${mine.error}`}</p>
+      )}
+      <div className="card-actions">
+        {pulling ? <button type="button" onClick={onStop}>Przerwij</button>
+          : model.installed ? <button type="button" className="ghost" onClick={() => onDelete({ model: model.model, sizeBytes: model.sizeBytes })}>Usuń</button>
+            : <button type="button" onClick={() => onPull(model.model)} disabled={busy} title={busy ? 'Trwa inne pobieranie' : undefined}>Pobierz</button>}
+      </div>
     </li>
+  );
+}
+
+function VramTips() {
+  return (
+    <section className="card" aria-labelledby="vram-heading">
+      <h2 id="vram-heading">Optymalizacja VRAM</h2>
+      <p className="muted small">Dwie zmienne środowiskowe Ollamy zmniejszają zużycie pamięci karty. Ustaw je, a potem uruchom Ollamę ponownie.</p>
+      <ul className="plain-list small">
+        <li><Command>OLLAMA_FLASH_ATTENTION=1</Command> szybsza uwaga przy mniejszym zużyciu pamięci.</li>
+        <li><Command>OLLAMA_KV_CACHE_TYPE=q8_0</Command> pamięć kontekstu o połowę mniejsza, prawie bez straty jakości.</li>
+      </ul>
+    </section>
   );
 }
 
 /** Local models without content filters: what is installed, what fits this computer, what to get. */
 export function Uncensored() {
   const { resource, reload } = useResource(() => api<UncensoredState>(UNCENSORED_PATH), 'uncensored');
+  const { pull, watch, setPull } = usePull(reload);
+  const [removal, setRemoval] = useState<Removal | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  async function act(request: () => Promise<PullState>) {
+    setActionError(null);
+    try {
+      setPull(await request());
+      watch();
+    } catch (caught) {
+      setActionError(caught instanceof ApiError ? caught.message : 'Nieznany błąd.');
+    }
+  }
+  const startPull = (model: string) => void act(() => api<PullState>(PULL_PATH, { method: 'POST', body: JSON.stringify({ model }) }));
+  const stopPull = () => void act(() => api<PullState>(PULL_PATH, { method: 'DELETE', body: '{}' }));
   if (resource.state === 'loading') return <Loading label="Sprawdzanie modeli…" />;
   if (resource.state === 'error') return <ErrorNotice message={resource.message} onRetry={reload} />;
   const { hardware, ollama, models, others } = resource.data;
@@ -52,20 +181,28 @@ export function Uncensored() {
         <HardwareLine hardware={hardware} />
         {ollama !== 'available' && <p className="small" role="status">Ollama nie działa. Uruchom ją, aby zobaczyć zainstalowane modele.</p>}
       </section>
+      <VramTips />
+      {actionError && <p className="field-error" role="alert">{actionError}</p>}
       <section aria-labelledby="catalogue-heading">
         <h2 id="catalogue-heading">Katalog</h2>
         <ul className="model-grid" aria-label="Katalog modeli">
-          {models.map((model) => <ModelCard key={model.model} model={model} />)}
+          {models.map((model) => <ModelCard key={model.model} model={model} pull={pull} onPull={startPull} onStop={stopPull} onDelete={setRemoval} />)}
         </ul>
       </section>
       <section className="card" aria-labelledby="others-heading">
         <h2 id="others-heading">Inne zainstalowane modele</h2>
         {others.length === 0 ? <p className="muted small">Brak innych modeli w Ollama.</p> : (
           <ul className="plain-list">
-            {others.map((model) => <li key={model.name}><code>{model.name}</code> <span className="muted small">· {formatSize(model.sizeBytes)}</span></li>)}
+            {others.map((model) => (
+              <li key={model.name}>
+                <code>{model.name}</code> <span className="muted small">· {formatSize(model.sizeBytes)}</span>{' '}
+                <button type="button" className="ghost small" onClick={() => setRemoval({ model: model.name, sizeBytes: model.sizeBytes })} aria-label={`Usuń ${model.name}`}>Usuń</button>
+              </li>
+            ))}
           </ul>
         )}
       </section>
+      <DeleteDialog removal={removal} onClose={() => setRemoval(null)} onDeleted={reload} />
     </>
   );
 }

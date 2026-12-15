@@ -327,3 +327,33 @@ test('the Uncensored page lists the catalogue with install state and fit, and th
   const group = start.getByLabel('Model', { exact: true }).locator('optgroup[label="Uncensored"]');
   await expect(group.locator('option')).toHaveText(['Qwen 3.5 9B Abliterated']);
 });
+
+test('a catalogue model downloads with progress, then deletes after a confirmation', async ({ page }) => {
+  await page.goto('/#/uncensored');
+  const catalogue = page.getByRole('list', { name: 'Katalog modeli' });
+  const card = catalogue.getByRole('listitem').filter({ hasText: 'Qwen 3 14B Abliterated' });
+  await expect(card).toContainText('Do pobrania');
+  await card.getByRole('button', { name: 'Pobierz' }).click();
+  await expect(card).toContainText('Zainstalowany', { timeout: 15000 });
+
+  await card.getByRole('button', { name: 'Usuń' }).click();
+  const confirm = page.getByRole('dialog', { name: 'Usunąć model?' });
+  await expect(confirm).toContainText('huihui_ai/qwen3-abliterated:14b');
+  await expect(confirm).toContainText('Nie da się tego cofnąć');
+  await confirm.getByRole('button', { name: 'Anuluj' }).click();
+  await expect(card).toContainText('Zainstalowany');
+  await card.getByRole('button', { name: 'Usuń' }).click();
+  await confirm.getByRole('button', { name: 'Usuń model' }).click();
+  await expect(card).toContainText('Do pobrania');
+});
+
+test('a slow download shows its progress and can be stopped', async ({ page }) => {
+  await page.goto('/#/uncensored');
+  const card = page.getByRole('list', { name: 'Katalog modeli' }).getByRole('listitem').filter({ hasText: 'Mistral Small 24B Abliterated' });
+  await card.getByRole('button', { name: 'Pobierz' }).click();
+  await expect(card.getByRole('progressbar')).toBeVisible();
+  await expect(card).toContainText(/Pobieranie \d+ %/);
+  await card.getByRole('button', { name: 'Przerwij' }).click();
+  await expect(card).toContainText('Pobieranie przerwane');
+  await expect(card.getByRole('button', { name: 'Pobierz' })).toBeEnabled();
+});

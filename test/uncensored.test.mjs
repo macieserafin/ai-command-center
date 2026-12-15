@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../apps/control-plane/dist/app.js';
 import { parseNvidiaSmi } from '../apps/control-plane/dist/hardware.js';
-import { fitRating, MODEL_CATALOG, SESSION_PATH, UNCENSORED_PATH } from '../packages/contracts/dist/index.js';
+import { fitRating, MODEL_CATALOG, MODELS_PATH, PULL_EVENTS_PATH, PULL_PATH, SESSION_PATH, UNCENSORED_PATH } from '../packages/contracts/dist/index.js';
 import { startFakeOllama } from './fixtures/fake-ollama.mjs';
 
 const GB = 1024 ** 3;
@@ -61,4 +61,83 @@ test('the Uncensored page data marks installed catalogue models and lists the ot
   assert.equal(big.fit, 'ram');
   assert.ok(body.others.some((entry) => entry.name === 'demo-model:latest'));
   assert.ok(!body.others.some((entry) => entry.name === 'huihui_ai/qwen3.5-abliterated:9b'), 'catalogue models are not listed twice');
+});
+
+async function open(context) {
+  const fake = await startFakeOllama();
+  const directory = await mkdtemp(join(tmpdir(), 'aicc-pull-'));
+  const app = createApp(join(directory, 'aicc.sqlite'), {
+    ollamaHost: fake.host, codexExecutable: null, claudeExecutable: null,
+    hardware: async () => ({ gpu: null, vramGb: null, ramGb: 32 }),
+  });
+  context.after(async () => {
+    await app.close();
+    await fake.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const origin = await app.listen({ host: '127.0.0.1', port: 0 });
+  const cookie = (await fetch(new URL(SESSION_PATH, origin), { method: 'POST', headers: { origin } })).headers.get('set-cookie').split(';')[0];
+  const call = async (path, init = {}) => {
+    const response = await fetch(new URL(path, origin), { ...init, headers: { origin, cookie, 'content-type': 'application/json', ...init.headers } });
+    return { status: response.status, body: await response.json().catch(() => null) };
+  };
+  const until = async (predicate) => {
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const current = (await call(PULL_PATH)).body;
+      if (predicate(current)) return current;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('pull did not reach the expected state');
+  };
+  return { fake, origin, cookie, call, until };
+}
+
+test('pulling a catalogue model reports progress over SSE and installs it', { timeout: 20000 }, async (context) => {
+  const { fake, origin, cookie, call, until } = await open(context);
+  const model = 'huihui_ai/qwen3-abliterated:14b';
+  assert.equal((await call(PULL_PATH)).body, null, 'nothing pulls at first');
+  const started = await call(PULL_PATH, { method: 'POST', body: JSON.stringify({ model }) });
+  assert.equal(started.status, 202, JSON.stringify(started.body));
+  assert.equal(started.body.model, model);
+  const events = await fetch(new URL(PULL_EVENTS_PATH, origin), { headers: { cookie } });
+  assert.match(events.headers.get('content-type'), /text\/event-stream/);
+  const done = await until((current) => current?.state === 'done');
+  assert.equal(done.percent, 100);
+  assert.equal(done.totalBytes, 4000, 'progress adds up every layer');
+  const frames = await events.text();
+  assert.match(frames, /"state":"pulling"/);
+  assert.match(frames, /"state":"done"/);
+  assert.deepEqual(fake.state.pulls, [model]);
+  const listed = (await call(UNCENSORED_PATH)).body.models.find((entry) => entry.model === model);
+  assert.equal(listed.installed, true);
+});
+
+test('only catalogue models are pulled, one at a time, from the AICC page only', { timeout: 20000 }, async (context) => {
+  const { origin, cookie, call } = await open(context);
+  assert.equal((await call(PULL_PATH, { method: 'POST', body: JSON.stringify({ model: 'llama3.2:latest' }) })).status, 400);
+  const foreign = await fetch(new URL(PULL_PATH, origin), { method: 'POST', headers: { origin: 'http://evil.example', cookie, 'content-type': 'application/json' }, body: JSON.stringify({ model: MODEL_CATALOG[0].model }) });
+  assert.equal(foreign.status, 403);
+  assert.equal((await call(PULL_PATH, { method: 'POST', body: JSON.stringify({ model: 'huihui_ai/mistral-small-abliterated:24b' }) })).status, 202);
+  assert.equal((await call(PULL_PATH, { method: 'POST', body: JSON.stringify({ model: MODEL_CATALOG[0].model }) })).status, 409);
+});
+
+test('a pull can be stopped, and closes the download', { timeout: 20000 }, async (context) => {
+  const { fake, call, until } = await open(context);
+  await call(PULL_PATH, { method: 'POST', body: JSON.stringify({ model: 'huihui_ai/mistral-small-abliterated:24b' }) });
+  await until((current) => current?.percent > 0);
+  assert.equal((await call(PULL_PATH, { method: 'DELETE', body: '{}' })).status, 202);
+  const stopped = await until((current) => current?.state === 'cancelled');
+  assert.equal(stopped.model, 'huihui_ai/mistral-small-abliterated:24b');
+  for (let attempt = 0; attempt < 40 && fake.state.abandonedPulls === 0; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(fake.state.abandonedPulls, 1);
+  assert.equal((await call(PULL_PATH, { method: 'POST', body: JSON.stringify({ model: MODEL_CATALOG[0].model }) })).status, 202, 'a new pull may start after a stop');
+});
+
+test('any installed model can be deleted from the AICC page; an unknown one is not found', { timeout: 20000 }, async (context) => {
+  const { origin, cookie, call } = await open(context);
+  const foreign = await fetch(new URL(MODELS_PATH, origin), { method: 'DELETE', headers: { origin: 'http://evil.example', cookie, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'demo-model:latest' }) });
+  assert.equal(foreign.status, 403);
+  assert.equal((await call(MODELS_PATH, { method: 'DELETE', body: JSON.stringify({ model: 'demo-model:latest' }) })).status, 200);
+  assert.ok(!(await call(UNCENSORED_PATH)).body.others.some((entry) => entry.name === 'demo-model:latest'));
+  assert.equal((await call(MODELS_PATH, { method: 'DELETE', body: JSON.stringify({ model: 'demo-model:latest' }) })).status, 404);
 });

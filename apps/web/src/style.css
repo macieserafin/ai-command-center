@@ -294,3 +294,5 @@ dialog form { gap: 0.8rem; }
 .fit-too-big { color: var(--error); }
 .fit-unknown { color: var(--muted); }
 .plain-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+button.danger { background: var(--error); border-color: var(--error); color: #fff; }
+.model-card progress { width: 100%; accent-color: var(--accent); }

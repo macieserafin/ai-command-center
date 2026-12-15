@@ -8,7 +8,7 @@ import { stateText } from './providers';
 import { Empty, ErrorNotice, Loading, useResource } from './resource';
 import { formatTime } from './status';
 
-function Command({ children }: { children: string }) {
+export function Command({ children }: { children: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <span className="command">

@@ -214,3 +214,19 @@ export function thinkTagSplitter() {
     },
   };
 }
+
+/** Starts an Ollama download; the stream reports progress per layer and can be aborted. */
+export function pullOllamaModel(host: string, model: string) {
+  return new Ollama({ host }).pull({ model, stream: true });
+}
+
+/** Removes an installed model. Returns false when Ollama does not have it. */
+export async function deleteOllamaModel(host: string, model: string): Promise<boolean> {
+  try {
+    await new Ollama({ host, fetch: timedFetch(30_000) }).delete({ model });
+    return true;
+  } catch (error) {
+    if (error instanceof Error && 'status_code' in error && (error as { status_code?: unknown }).status_code === 404) return false;
+    throw error;
+  }
+}

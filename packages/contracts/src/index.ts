@@ -299,3 +299,23 @@ export interface UncensoredState {
   /** Installed Ollama models outside the catalogue. */
   others: ProviderModel[];
 }
+
+/** The model download: GET its state, POST to start, DELETE to stop. */
+export const PULL_PATH = '/api/v1/uncensored/pull';
+/** SSE with every change of the download state. */
+export const PULL_EVENTS_PATH = '/api/v1/uncensored/pull/events';
+/** DELETE with `{ model }` removes an installed Ollama model. */
+export const MODELS_PATH = '/api/v1/uncensored/models';
+
+/** The one model download AICC runs at a time; it lives in memory and is gone after a restart. */
+export interface PullState {
+  model: string;
+  state: 'pulling' | 'done' | 'failed' | 'cancelled';
+  /** Ollama's own step, e.g. "pulling manifest". */
+  status: string;
+  completedBytes: number | null;
+  totalBytes: number | null;
+  /** Null until Ollama reports the sizes. */
+  percent: number | null;
+  error: string | null;
+}
