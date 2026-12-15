@@ -2,9 +2,12 @@
   "name": "@aicc/web",
   "private": true,
   "type": "module",
-  "scripts": { "build": "tsc --noEmit -p tsconfig.json && vite build" },
+  "scripts": {
+    "build": "tsc --noEmit -p tsconfig.json && vite build"
+  },
   "dependencies": {
     "@aicc/contracts": "workspace:*",
+    "diff": "^9.0.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

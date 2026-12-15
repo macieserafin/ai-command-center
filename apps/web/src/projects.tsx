@@ -1,3 +1,4 @@
+import { Changes, Files, useProjectChanges } from './project-files';
 import { TerminalButton } from './terminal';
 import { WORKSPACES_PATH } from '@aicc/contracts';
 import type { Run, Workspace } from '@aicc/contracts';
@@ -155,16 +156,18 @@ export function Home({ children }: { children?: ReactNode }) {
   );
 }
 
-export type ProjectTab = 'czaty' | 'zadania';
+export type ProjectTab = 'czaty' | 'zadania' | 'pliki' | 'zmiany';
 
 export function ProjectView({ workspaceId, tab, chats }: { workspaceId: string; tab: ProjectTab; chats?: (workspace: Workspace) => ReactNode }) {
   const { resource, reload } = useResource(loadWorkspaces, 'projects');
   const workspace = resource.state === 'ready' ? resource.data.find((candidate) => candidate.id === workspaceId) : undefined;
+  const changes = useProjectChanges(workspaceId);
+  const changeCount = changes.resource.state === 'ready' && changes.resource.data.git ? ` (${changes.resource.data.files.length})` : '';
   usePageTitle(workspace?.name ?? null);
   if (resource.state === 'loading') return <Loading label="Ładowanie projektu…" />;
   if (resource.state === 'error') return <ErrorNotice message={resource.message} onRetry={reload} />;
   if (!workspace) return <Empty><p>Nie znaleziono projektu.</p><a href="#/">Wróć do startu</a></Empty>;
-  const current = chats ? tab : 'zadania';
+  const current = !chats && tab === 'czaty' ? 'zadania' : tab;
 
   return (
     <>
@@ -172,8 +175,13 @@ export function ProjectView({ workspaceId, tab, chats }: { workspaceId: string; 
       <nav className="tabs" aria-label="Widoki projektu">
         {chats && <a href={`#/projekty/${workspace.id}`} aria-current={current === 'czaty' ? 'page' : undefined}>Czaty</a>}
         <a href={`#/projekty/${workspace.id}/zadania`} aria-current={current === 'zadania' ? 'page' : undefined}>Zadania</a>
+        <a href={`#/projekty/${workspace.id}/pliki`} aria-current={current === 'pliki' ? 'page' : undefined}>Pliki</a>
+        <a href={`#/projekty/${workspace.id}/zmiany`} aria-current={current === 'zmiany' ? 'page' : undefined}>Zmiany{changeCount}</a>
       </nav>
-      {current === 'czaty' && chats ? chats(workspace) : <Tasks workspace={workspace} />}
+      {current === 'czaty' && chats ? chats(workspace)
+        : current === 'pliki' ? <Files workspace={workspace} />
+          : current === 'zmiany' ? <Changes changes={changes} />
+            : <Tasks workspace={workspace} />}
     </>
   );
 }

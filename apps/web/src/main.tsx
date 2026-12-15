@@ -28,8 +28,8 @@ function parse(hash: string): Route {
   if (path === '/' || path === '/projekty') return { view: 'home' };
   if (path === '/ustawienia') return { view: 'settings' };
   if (path === '/uncensored') return { view: 'uncensored' };
-  const project = path.match(new RegExp(`^/projekty/${id}(/zadania|/czaty)?$`, 'i'));
-  if (project) return { view: 'project', id: project[1], tab: project[2] === '/zadania' ? 'zadania' : 'czaty' };
+  const project = path.match(new RegExp(`^/projekty/${id}(/zadania|/czaty|/pliki|/zmiany)?$`, 'i'));
+  if (project) return { view: 'project', id: project[1], tab: (project[2]?.slice(1).toLowerCase() || 'czaty') as ProjectTab };
   const chat = path.match(new RegExp(`^/czaty/${id}$`, 'i'));
   if (chat) return { view: 'chat', id: chat[1] };
   const run = path.match(new RegExp(`^/runy/${id}$`, 'i'));
