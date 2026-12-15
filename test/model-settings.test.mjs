@@ -44,15 +44,17 @@ test('model settings are saved per model name and checked against their ranges',
 
 test('an Ollama run goes with the model settings, and its steps say which', { timeout: 20000 }, async (context) => {
   const { ollama, call, directory, events } = await open(context);
-  await call(MODEL_SETTINGS_PATH, { method: 'PUT', body: JSON.stringify(settings) });
   const workspace = (await call(WORKSPACES_PATH, { method: 'POST', body: JSON.stringify({ name: 'P', directory }) })).body;
-  const run = (await call(RUNS_PATH, { method: 'POST', headers: { 'idempotency-key': 'm1' }, body: JSON.stringify({ workspaceId: workspace.id, prompt: 'cześć', provider: 'ollama', model: 'demo-model:latest' }) })).body;
-  for (let attempt = 0; attempt < 200 && !['succeeded', 'failed', 'interrupted'].includes((await call(runPath(run.id))).body.status); attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
+  for (const [keepAlive, expected] of [['10m', '10m'], ['-1', -1], ['0', 0], ['300', 300]]) {
+    assert.equal((await call(MODEL_SETTINGS_PATH, { method: 'PUT', body: JSON.stringify({ ...settings, keepAlive }) })).status, 200);
+    const run = (await call(RUNS_PATH, { method: 'POST', headers: { 'idempotency-key': `keep-${keepAlive}` }, body: JSON.stringify({ workspaceId: workspace.id, prompt: 'cześć', provider: 'ollama', model: 'demo-model:latest' }) })).body;
+    for (let attempt = 0; attempt < 100 && !['succeeded', 'failed', 'interrupted'].includes((await call(runPath(run.id))).body.status); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal((await call(runPath(run.id))).body.status, 'succeeded');
+    assert.equal(ollama.state.lastKeepAlive, expected);
+    assert.match(await events(run.id), new RegExp(`Ustawienia modelu: kontekst 8192, temperatura 0\\.7, w pamięci ${keepAlive}, prompt systemowy`));
   }
-  assert.equal((await call(runPath(run.id))).body.status, 'succeeded');
   assert.deepEqual(ollama.state.lastOptions, { num_ctx: 8192, temperature: 0.7 });
-  assert.equal(ollama.state.lastKeepAlive, '10m');
   assert.deepEqual(ollama.state.lastMessages[0], { role: 'system', content: 'Odpowiadaj po polsku.' });
-  assert.match(await events(run.id), /Ustawienia modelu: kontekst 8192, temperatura 0\.7, w pamięci 10m, prompt systemowy/);
 });
