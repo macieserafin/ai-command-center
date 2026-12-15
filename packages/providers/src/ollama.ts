@@ -106,6 +106,8 @@ export async function runOllamaChat(input: ChatInput, emit: (output: WorkerOutpu
 
   const abort = () => stream.abort();
   signal.addEventListener('abort', abort, { once: true });
+  // A stop that came while Ollama was accepting the request fired before this listener existed.
+  if (signal.aborted) abort();
   emit({ kind: 'log', message: `Ollama przyjęło żądanie dla modelu ${input.model}.` });
 
   let pending = '';

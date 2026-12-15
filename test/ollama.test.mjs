@@ -177,3 +177,18 @@ test('control plane runs an Ollama task end to end and reports providers', { tim
   assert.equal(timedOut.status, 'interrupted');
   assert.equal(timedOut.usage, null);
 });
+
+test('a stop that comes while Ollama is still accepting the request ends the run', { timeout: 10000 }, async (context) => {
+  const fake = await startFakeOllama();
+  context.after(fake.close);
+  const controller = new AbortController();
+  const outputs = [];
+  const running = runOllamaChat({ host: fake.host, model: 'slow:latest', prompt: 'x', history: [] }, (output) => {
+    outputs.push(output);
+  }, controller.signal);
+  controller.abort();
+  const started = Date.now();
+  await running;
+  assert.ok(Date.now() - started < 3000, `the run waited ${Date.now() - started} ms`);
+  assert.ok(['cancelled', 'interrupted'].includes(outputs.at(-1).kind), JSON.stringify(outputs.at(-1)));
+});
