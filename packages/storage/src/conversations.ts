@@ -15,7 +15,9 @@ function conversationFrom(row: Row): Conversation {
 export function createConversationStore(db: DatabaseSync) {
   const byId = db.prepare('SELECT * FROM conversations WHERE id = ?');
   const messages = db.prepare(`
-    SELECT runs.*, (SELECT group_concat(message, '' ORDER BY id) FROM run_events WHERE run_id = runs.id AND kind = 'output') AS reply
+    SELECT runs.*, (SELECT group_concat(message, '' ORDER BY id) FROM run_events WHERE run_id = runs.id AND kind = 'output') AS reply,
+      (SELECT group_concat(message, '' ORDER BY id) FROM run_events WHERE run_id = runs.id AND kind = 'thinking') AS thinking,
+      (SELECT (julianday(max(at)) - julianday(min(at))) * 86400 FROM run_events WHERE run_id = runs.id AND kind = 'thinking') AS thinking_seconds
     FROM runs WHERE conversation_id = ? ORDER BY created_at, id
   `);
 
@@ -48,6 +50,8 @@ export function createConversationStore(db: DatabaseSync) {
       if (!row) return null;
       const list: ChatMessage[] = messages.all(id).map((message) => ({
         run: runFrom(message), prompt: String(message.prompt), reply: message.reply === null ? '' : String(message.reply),
+        thinking: message.thinking === null ? '' : String(message.thinking),
+        thinkingSeconds: message.thinking_seconds === null ? null : Math.max(1, Math.round(Number(message.thinking_seconds))),
       }));
       return { conversation: conversationFrom(row), messages: list };
     },

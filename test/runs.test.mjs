@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { createApp } from '../apps/control-plane/dist/app.js';
 import { RUNS_PATH, SESSION_PATH, WORKSPACES_PATH } from '../packages/contracts/dist/index.js';
 import { createRunStore, openDatabase } from '../packages/storage/dist/index.js';
+import { keepThinking, THINKING_LIMIT } from '../apps/control-plane/dist/thinking.js';
 
 function parseEvents(stream) {
   return stream.split('\n\n').filter((block) => block.startsWith('id: ')).map((block) => JSON.parse(block.split('\ndata: ')[1]));
@@ -117,7 +118,7 @@ test('v1 workspace survives migration and only the active lease holder can finis
   second = openDatabase(filename);
   const owner = createRunStore(first);
   const rival = createRunStore(second);
-  assert.equal(first.prepare('PRAGMA user_version').get().user_version, 9);
+  assert.equal(first.prepare('PRAGMA user_version').get().user_version, 10);
   const queued = owner.enqueue({ workspaceId: 'saved', prompt: 'demo' }, 'persisted', 1000);
   assert.equal(queued.outcome, 'created');
 
@@ -161,4 +162,22 @@ test('a Claude run keeps the provider cost estimate apart from measured usage', 
     'an unknown billing mode is rejected',
   );
   assert.equal(queued.outcome === undefined || queued.outcome === 'created', true);
+});
+
+test('reasoning is stored as its own event kind after the v10 migration', (context) => {
+  const db = openDatabase(':memory:');
+  context.after(() => db.close());
+  db.prepare("INSERT INTO workspaces (id, name, directory, created_at) VALUES ('w', 'W', '/w', '2026-01-01T00:00:00.000Z')").run();
+  const store = createRunStore(db);
+  const queued = store.enqueue({ workspaceId: 'w', prompt: 'demo' }, 'thinking', 1000);
+  const claim = store.claim(1000, 100);
+  assert.equal(store.append(claim.runId, claim.token, 'Rozważam.', 1001, 'thinking'), true);
+  assert.deepEqual(store.events(queued.run.id).map((event) => event.kind), ['queued', 'running', 'thinking']);
+});
+
+test('reasoning is kept up to the limit per run, then cut once with a note', () => {
+  assert.equal(THINKING_LIMIT, 200_000);
+  assert.deepEqual(keepThinking(0, 'abc'), { keep: 'abc', cut: false });
+  assert.deepEqual(keepThinking(THINKING_LIMIT - 2, 'abcd'), { keep: 'ab', cut: true });
+  assert.deepEqual(keepThinking(THINKING_LIMIT, 'more'), { keep: '', cut: false });
 });

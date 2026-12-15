@@ -255,10 +255,21 @@ test('a thinking model shows the stage with a running timer, then the answer', a
   await expect(page).toHaveURL(/#\/czaty\//);
   const answer = page.getByRole('list', { name: 'Wiadomości' }).getByRole('article', { name: 'Odpowiedź: Provider testowy' });
   await expect(answer.getByText(/^Model myśli… · \d+ s$/)).toBeVisible();
+  await expect(answer.locator('details.thought[open]')).toContainText('Symulowane rozumowanie');
   await expect(answer).toContainText('Symulowana odpowiedź na: pomyśl i odpowiedz');
   await expect(answer).not.toContainText('Model myśli');
+  const thought = answer.locator('details.thought');
+  await expect(thought.locator('summary')).toHaveText(/^Proces myślowy · \d+ s$/);
+  await expect(thought).not.toHaveAttribute('open', '');
+  await thought.locator('summary').click();
+  await expect(thought).toContainText('Symulowane rozumowanie: rozważam polecenie.');
   await answer.getByText('Kroki i użycie').click();
   await expect(answer).toContainText(/Model myślał \d+(\.\d+)? s, teraz pisze odpowiedź\./);
+  await expect(answer.getByLabel('Oś zdarzeń')).not.toContainText('Symulowane rozumowanie');
+  await page.reload();
+  const again = page.getByRole('list', { name: 'Wiadomości' }).getByRole('article', { name: 'Odpowiedź: Provider testowy' });
+  await again.locator('details.thought summary').click();
+  await expect(again.locator('details.thought')).toContainText('Symulowane rozumowanie: rozważam polecenie.');
 });
 
 test('start page shows errors with a retry and unknown run states', async ({ page }) => {

@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const APPLICATION_ID = 0x41494343;
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 function pragmaInteger(db: DatabaseSync, pragma: 'application_id' | 'user_version'): number {
   return Number(db.prepare(`PRAGMA ${pragma}`).get()?.[pragma]);
@@ -214,6 +214,23 @@ function migrate(db: DatabaseSync): void {
         ALTER TABLE run_events_v9 RENAME TO run_events;
         CREATE INDEX run_events_by_run ON run_events (run_id, id);
         PRAGMA user_version = 9;
+      `);
+    }
+    if (pragmaInteger(db, 'user_version') === 9) {
+      // v10: the agent's reasoning is stored as its own event kind.
+      db.exec(`
+        CREATE TABLE run_events_v10 (
+          id INTEGER PRIMARY KEY,
+          run_id TEXT NOT NULL REFERENCES runs(id),
+          kind TEXT NOT NULL CHECK (kind IN ('queued', 'running', 'cancelling', 'log', 'output', 'thinking', 'succeeded', 'failed', 'cancelled', 'interrupted')),
+          message TEXT NOT NULL,
+          at TEXT NOT NULL
+        ) STRICT;
+        INSERT INTO run_events_v10 (id, run_id, kind, message, at) SELECT id, run_id, kind, message, at FROM run_events;
+        DROP TABLE run_events;
+        ALTER TABLE run_events_v10 RENAME TO run_events;
+        CREATE INDEX run_events_by_run ON run_events (run_id, id);
+        PRAGMA user_version = 10;
       `);
     }
     if (db.prepare('PRAGMA foreign_key_check').all().length > 0) throw new Error('AICC database has broken references');

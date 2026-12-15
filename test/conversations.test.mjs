@@ -278,3 +278,23 @@ test('the same agent resumes its own session; another agent or a lost session fa
   await send('Codex trzy', 'codex');
   assert.equal((await observed(codexHome)).filter((entry) => entry.threadStart).length, 2, 'a lost thread starts over with the history');
 });
+
+test('a reasoning model keeps its reasoning with the message, out of the history sent to agents', { timeout: 20000 }, async (context) => {
+  const ollama = await startFakeOllama();
+  context.after(() => ollama.close());
+  const { call, workspace } = await start(context, { ollamaHost: ollama.host });
+  const chat = (await call(CONVERSATIONS_PATH, { method: 'POST', body: JSON.stringify({ workspaceId: workspace.id }) })).body;
+  const send = (key, prompt, model) => call(RUNS_PATH, {
+    method: 'POST', headers: { 'idempotency-key': key },
+    body: JSON.stringify({ workspaceId: workspace.id, conversationId: chat.id, prompt, provider: 'ollama', model }),
+  }).then(() => settle(call, chat.id));
+  const first = (await send('r1', 'Pytanie', 'thinker:latest')).messages[0];
+  assert.equal(first.thinking, 'Użytkownik pyta, odpowiem.');
+  assert.ok(first.thinkingSeconds >= 1, 'the thinking time is measured');
+  assert.equal(first.reply, 'Echo: Pytanie.');
+  await send('r2', 'Dalej', 'demo-model:latest');
+  assert.ok(!JSON.stringify(ollama.state.lastMessages).includes('Użytkownik'), 'the reasoning is not sent as history');
+  const plain = (await settle(call, chat.id)).messages[1];
+  assert.equal(plain.thinking, '');
+  assert.equal(plain.thinkingSeconds, null);
+});

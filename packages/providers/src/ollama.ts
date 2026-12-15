@@ -84,8 +84,8 @@ interface ChatInput {
  * - failed: Ollama refused the request or was unreachable, so no inference ran.
  * - interrupted: the stream ended without `done` or was aborted by AICC. Aborting closes the HTTP
  *   connection (transport); whether the server finished the inference is unknown.
- * A reasoning model streams `message.thinking` before the answer: only the stage and its length are
- * reported, never the reasoning text.
+ * A reasoning model streams `message.thinking` (or `<think>…</think>` at the start of the answer) before
+ * the answer: it is reported as `thinking`, apart from the answer, with the stage and its length as steps.
  */
 export async function runOllamaChat(input: ChatInput, emit: (output: WorkerOutput) => void, signal: AbortSignal): Promise<void> {
   const client = new Ollama({ host: input.host });
@@ -108,31 +108,43 @@ export async function runOllamaChat(input: ChatInput, emit: (output: WorkerOutpu
   emit({ kind: 'log', message: `Ollama przyjęło żądanie dla modelu ${input.model}.` });
 
   let pending = '';
+  let pendingThinking = '';
   let lastFlush = Date.now();
   const flush = () => {
+    if (pendingThinking) emit({ kind: 'thinking', message: pendingThinking });
     if (pending) emit({ kind: 'output', message: pending });
     pending = '';
+    pendingThinking = '';
     lastFlush = Date.now();
   };
 
+  const split = thinkTagSplitter();
   let thinkingSince: number | null = null;
   let thought = false;
   try {
     for await (const part of stream) {
       const message = part.message as { content?: unknown; thinking?: unknown } | undefined;
-      if (!thought && typeof message?.thinking === 'string' && message.thinking) {
+      const tagged = split.push(typeof message?.content === 'string' ? message.content : '');
+      const thinking = (typeof message?.thinking === 'string' ? message.thinking : '') + tagged.thinking;
+      const content = tagged.output;
+      if (!thought && thinking) {
         thought = true;
         thinkingSince = Date.now();
         emit({ kind: 'log', message: thinkingMessage });
       }
-      if (typeof message?.content === 'string' && message.content && thinkingSince !== null) {
+      if (content && thinkingSince !== null) {
+        flush();
         const seconds = Math.max(1, Math.round((Date.now() - thinkingSince) / 1000));
         emit({ kind: 'log', message: `Model myślał ${seconds} s, teraz pisze odpowiedź.` });
         thinkingSince = null;
       }
-      if (typeof message?.content === 'string') pending += message.content;
-      if (pending.length >= flushChars || Date.now() - lastFlush >= flushMs) flush();
+      pendingThinking += thinking;
+      pending += content;
+      if (pending.length + pendingThinking.length >= flushChars || Date.now() - lastFlush >= flushMs) flush();
       if (part.done) {
+        const rest = split.end();
+        pendingThinking += rest.thinking;
+        pending += rest.output;
         flush();
         const usage = usageFrom(part);
         if (usage) emit({ kind: 'usage', usage });
@@ -152,4 +164,52 @@ export async function runOllamaChat(input: ChatInput, emit: (output: WorkerOutpu
   } finally {
     signal.removeEventListener('abort', abort);
   }
+}
+
+const openTag = '<think>';
+const closeTag = '</think>';
+
+/** Moves `<think>…</think>` at the start of a streamed answer into the reasoning, also when a tag is split across chunks. */
+export function thinkTagSplitter() {
+  let state: 'start' | 'inside' | 'answer' = 'start';
+  let held = '';
+  return {
+    push(chunk: string): { thinking: string; output: string } {
+      let text = held + chunk;
+      held = '';
+      if (state === 'start') {
+        const trimmed = text.trimStart();
+        if (openTag.startsWith(trimmed)) {
+          held = text;
+          return { thinking: '', output: '' };
+        }
+        if (trimmed.startsWith(openTag)) {
+          state = 'inside';
+          text = trimmed.slice(openTag.length);
+        } else {
+          state = 'answer';
+        }
+      }
+      if (state === 'inside') {
+        const end = text.indexOf(closeTag);
+        if (end < 0) {
+          let keep = 0;
+          for (let size = Math.min(closeTag.length - 1, text.length); size > 0; size -= 1) {
+            if (closeTag.startsWith(text.slice(-size))) { keep = size; break; }
+          }
+          held = text.slice(text.length - keep);
+          return { thinking: text.slice(0, text.length - keep), output: '' };
+        }
+        state = 'answer';
+        return { thinking: text.slice(0, end), output: text.slice(end + closeTag.length).trimStart() };
+      }
+      return { thinking: '', output: text };
+    },
+    /** Whatever is still held when the stream ends. */
+    end(): { thinking: string; output: string } {
+      const rest = held;
+      held = '';
+      return state === 'inside' ? { thinking: rest, output: '' } : { thinking: '', output: rest };
+    },
+  };
 }

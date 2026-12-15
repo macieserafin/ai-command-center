@@ -216,7 +216,7 @@ export function createRunStore(db: DatabaseSync) {
         .run(now + leaseMs, runId, token, now).changes);
     },
 
-    append(runId: string, token: string, message: string, now: number, kind: 'log' | 'output' = 'log'): boolean {
+    append(runId: string, token: string, message: string, now: number, kind: 'log' | 'output' | 'thinking' = 'log'): boolean {
       return transaction(() => {
         if (!jobOwned.get(runId, token, now)) return false;
         event(runId, kind, message, now);

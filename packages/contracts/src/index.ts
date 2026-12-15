@@ -116,6 +116,10 @@ export interface ChatMessage {
   run: Run;
   prompt: string;
   reply: string;
+  /** The agent's reasoning ("Proces myślowy"), empty when it showed none. Never sent back as history. */
+  thinking: string;
+  /** Seconds between the first and the last piece of reasoning; null without reasoning. */
+  thinkingSeconds: number | null;
 }
 
 export interface ConversationDetail {
@@ -126,8 +130,8 @@ export interface ConversationDetail {
 export interface RunEvent {
   id: number;
   runId: string;
-  /** `output` carries model text; `log` carries progress messages. */
-  kind: RunStatus | 'log' | 'output';
+  /** `output` carries model text; `thinking` the model's reasoning; `log` carries progress messages. */
+  kind: RunStatus | 'log' | 'output' | 'thinking';
   message: string;
   at: string;
 }
@@ -207,7 +211,7 @@ export interface WorkerInput {
 }
 
 export type WorkerOutput =
-  | { kind: 'log' | 'output'; message: string }
+  | { kind: 'log' | 'output' | 'thinking'; message: string }
   | { kind: 'usage'; usage: RunUsage }
   | { kind: 'result'; message: string }
   /** The agent's session for this run, kept so the next chat message can resume it. */

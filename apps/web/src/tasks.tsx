@@ -151,7 +151,7 @@ export const streamText: Record<StreamState, string> = {
 };
 
 export function Timeline({ events }: { events: RunEvent[] }) {
-  const timeline = events.filter((event) => event.kind !== 'output');
+  const timeline = events.filter((event) => event.kind !== 'output' && event.kind !== 'thinking');
   if (timeline.length === 0) return <Empty><p>Brak zdarzeń do wyświetlenia.</p></Empty>;
   return (
     <ol className="events" aria-label="Oś zdarzeń">

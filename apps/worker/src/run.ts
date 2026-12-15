@@ -60,7 +60,9 @@ async function run(input: WorkerInput): Promise<void> {
     if (input.history.length > 0) await send({ kind: 'log', message: `Historia rozmowy: ${input.history.length} wiadomości.` });
     if (input.prompt.includes('pomyśl')) {
       await send({ kind: 'log', message: 'Model myśli…' });
+      await send({ kind: 'thinking', message: 'Symulowane rozumowanie: ' });
       await new Promise((resolve) => setTimeout(resolve, demoThinkMs));
+      await send({ kind: 'thinking', message: 'rozważam polecenie.' });
       await send({ kind: 'log', message: `Model myślał ${demoThinkMs / 1000} s, teraz pisze odpowiedź.` });
     }
     if (input.prompt.includes('wolno')) {
