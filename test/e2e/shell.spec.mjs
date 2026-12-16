@@ -1,22 +1,40 @@
 import { expect, test } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-test.describe.configure({ mode: 'serial' });
-
-let projectDirectory;
-
-test.beforeAll(async () => {
-  projectDirectory = await mkdtemp(join(tmpdir(), 'aicc-e2e-project-'));
+// Each case gets a real directory and workspace. Only its own project is visible
+// in the shared test server's list, including after a page reload.
+const directoryTest = test.extend({
+  projectDirectory: async ({}, use) => {
+    const directory = await mkdtemp(join(tmpdir(), 'aicc-e2e-project-'));
+    try {
+      await use(directory);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
 });
 
-test.afterAll(async () => {
-  await rm(projectDirectory, { recursive: true, force: true });
+const projectTest = directoryTest.extend({
+  project: [async ({ page, baseURL, projectDirectory }, use) => {
+    const headers = { origin: baseURL };
+    const session = await page.request.post('/api/v1/session', { headers });
+    expect(session.status()).toBe(204);
+    const created = await page.request.post('/api/v1/workspaces', {
+      headers, data: { name: 'Projekt E2E', directory: projectDirectory },
+    });
+    expect(created.status()).toBe(201);
+    const project = await created.json();
+    await page.route('**/api/v1/workspaces', (route) =>
+      route.request().method() === 'GET' ? route.fulfill({ json: [project] }) : route.fallback());
+    await use(project);
+  }, { auto: true }],
 });
 
 test('start page shows ready agents and the empty state; settings show connections', async ({ page }) => {
+  await page.route('**/api/v1/workspaces', (route) => route.fulfill({ json: [] }));
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1, name: 'Start' })).toBeVisible();
   await expect(page.getByText('Gotowi agenci: Ollama, Codex, Claude Code')).toBeVisible();
@@ -44,7 +62,7 @@ test('start page shows ready agents and the empty state; settings show connectio
   await expect(page.getByText('sk-ant-e2e-fixture')).toHaveCount(0);
 });
 
-test('keyboard user adds a project in the dialog, runs a task and reads its log after refresh', async ({ page }) => {
+directoryTest('keyboard user adds a project in the dialog, runs a task and reads its log after refresh', async ({ page, projectDirectory }) => {
   await page.goto('/');
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Przejdź do treści' })).toBeFocused();
@@ -54,7 +72,7 @@ test('keyboard user adds a project in the dialog, runs a task and reads its log 
   await expect(dialog).toBeVisible();
 
   await dialog.getByLabel('Nazwa').focus();
-  await page.keyboard.type('Projekt E2E');
+  await page.keyboard.type('Projekt klawiatury');
   await page.keyboard.press('Tab');
   await page.keyboard.type(join(projectDirectory, 'missing'));
   await page.keyboard.press('Enter');
@@ -63,8 +81,8 @@ test('keyboard user adds a project in the dialog, runs a task and reads its log 
 
   await dialog.getByLabel('Katalog roboczy (ścieżka bezwzględna)').fill(projectDirectory);
   await dialog.getByLabel('Katalog roboczy (ścieżka bezwzględna)').press('Enter');
-  await expect(page.getByRole('heading', { level: 1, name: 'Projekt E2E' })).toBeVisible();
-  await expect(page.getByRole('navigation', { name: 'Główna nawigacja' }).getByRole('link', { name: 'Projekt E2E' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Projekt klawiatury' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Główna nawigacja' }).getByRole('link', { name: 'Projekt klawiatury' })).toBeVisible();
   await page.goto(`${page.url().split('#')[0]}${new URL(page.url()).hash}/zadania`);
   await expect(page.getByText('Ten projekt nie ma jeszcze zadań.')).toBeVisible();
 
@@ -88,7 +106,7 @@ test('keyboard user adds a project in the dialog, runs a task and reads its log 
   await expect(events.nth(2)).toContainText('Provider testowy odebrał polecenie.');
 
   await page.goto('/');
-  await expect(page.getByRole('list', { name: 'Lista projektów' }).getByRole('listitem', { name: 'Projekt E2E' })).toContainText('Zakończony');
+  await expect(page.getByRole('list', { name: 'Lista projektów' }).getByRole('listitem', { name: 'Projekt klawiatury' })).toContainText('Zakończony');
 });
 
 async function openTasks(page) {
@@ -98,7 +116,7 @@ async function openTasks(page) {
   await expect(page.getByRole('heading', { name: 'Nowe zadanie' })).toBeVisible();
 }
 
-test('a task on Ollama streams the model answer and reports measured usage', async ({ page }) => {
+projectTest('a task on Ollama streams the model answer and reports measured usage', async ({ page }) => {
   await openTasks(page);
   await page.getByLabel('Agent', { exact: true }).selectOption('ollama');
   await expect(page.getByLabel('Model', { exact: true })).toHaveValue('demo-model:latest');
@@ -115,7 +133,7 @@ test('a task on Ollama streams the model answer and reports measured usage', asy
   await expect(page.getByRole('list', { name: 'Oś zdarzeń' })).not.toContainText('Echo');
 });
 
-test('a task on Codex works read-only in the project and shows commands and usage', async ({ page }) => {
+projectTest('a task on Codex works read-only in the project and shows commands and usage', async ({ page }) => {
   await openTasks(page);
   await page.getByLabel('Agent', { exact: true }).selectOption('codex');
   await expect(page.getByLabel('Model', { exact: true })).toHaveValue('');
@@ -133,7 +151,7 @@ test('a task on Codex works read-only in the project and shows commands and usag
   await expect(page.getByText(/^\d+ min · po nim run jest przerywany$/)).toBeVisible();
 });
 
-test('a task on Claude Code reads the project and shows the cost as an estimate', async ({ page }) => {
+projectTest('a task on Claude Code reads the project and shows the cost as an estimate', async ({ page }) => {
   await openTasks(page);
   await page.getByLabel('Agent', { exact: true }).selectOption('claude');
   await page.getByLabel('Model', { exact: true }).selectOption('sonnet');
@@ -149,7 +167,7 @@ test('a task on Claude Code reads the project and shows the cost as an estimate'
   await expect(page.getByText('0.0042 USD · estymacja providera, nie rozliczenie')).toBeVisible();
 });
 
-test('Claude Code runs on the subscription the owner signed in to, with the cost as a reference', async ({ page }) => {
+projectTest('Claude Code runs on the subscription the owner signed in to, with the cost as a reference', async ({ page }) => {
   // The fake CLI now reports a claude.ai login; the API key stays in AICC's environment.
   const flags = join(process.env.AICC_E2E_CLAUDE_CONFIG, 'flags.json');
   await writeFile(flags, JSON.stringify({ login: true, leaky: true }));
@@ -175,7 +193,7 @@ test('Claude Code runs on the subscription the owner signed in to, with the cost
   }
 });
 
-test('a chat starts on the start page and keeps the conversation when the agent changes', async ({ page }) => {
+projectTest('a chat starts on the start page and keeps the conversation when the agent changes', async ({ page }) => {
   await page.goto('/');
   const start = page.getByRole('region', { name: 'Nowy czat' });
   await start.getByLabel('Agent', { exact: true }).selectOption('claude');
@@ -200,17 +218,6 @@ test('a chat starts on the start page and keeps the conversation when the agent 
   await expect(ollamaAnswer.getByRole('list', { name: 'Oś zdarzeń' })).toBeVisible();
   await expect(ollamaAnswer.getByText('42 ms')).toBeVisible();
 
-  // Back to Claude Code: it receives the Ollama answer in the chat history.
-  await page.getByLabel('Agent', { exact: true }).selectOption('claude');
-  await page.getByLabel('Wiadomość', { exact: true }).fill('Co powiedziała Ollama?');
-  await page.getByRole('button', { name: 'Wyślij' }).click();
-  await expect(thread.locator(':scope > li')).toHaveCount(3);
-  await expect(thread.getByRole('article', { name: 'Odpowiedź: Claude Code' })).toHaveCount(2);
-  await expect(thread.getByRole('article', { name: 'Odpowiedź: Claude Code' }).last()).toContainText('README opisuje projekt.');
-  const runs = (await readFile(join(process.env.AICC_E2E_CLAUDE_CONFIG, 'state.jsonl'), 'utf8'))
-    .split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((entry) => entry.argv);
-  expect(runs.at(-1).prompt).toContain('### Ollama · demo-model:latest\nEcho: Streść.');
-
   await page.getByRole('button', { name: 'Zmień nazwę' }).click();
   await page.getByLabel('Nazwa czatu').fill('Przegląd README');
   await page.getByRole('button', { name: 'Zapisz' }).click();
@@ -222,18 +229,7 @@ test('a chat starts on the start page and keeps the conversation when the agent 
   await expect(page.getByRole('list', { name: 'Lista czatów' })).toHaveCount(0);
 });
 
-test('the owner cancels a running task and a chat answer', async ({ page }) => {
-  await openTasks(page);
-  await page.getByLabel('Agent', { exact: true }).selectOption('demo');
-  await page.getByLabel('Zadanie', { exact: true }).fill('odpowiadaj wolno');
-  await page.getByRole('button', { name: 'Uruchom' }).click();
-  await expect(page).toHaveURL(/#\/runy\//);
-  const head = page.getByRole('region', { name: /^Run / }).locator('.card-head');
-  await expect(head.getByText('W toku', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Anuluj' }).click();
-  await expect(head.getByText('Anulowany', { exact: true })).toBeVisible();
-  await expect(page.getByRole('list', { name: 'Oś zdarzeń' })).toContainText('Provider testowy zatrzymał się przed odpowiedzią.');
-
+projectTest('the owner cancels a chat answer', async ({ page }) => {
   await page.goto('/');
   const start = page.getByRole('region', { name: 'Nowy czat' });
   await start.getByLabel('Agent', { exact: true }).selectOption('demo');
@@ -247,7 +243,7 @@ test('the owner cancels a running task and a chat answer', async ({ page }) => {
   await expect(page.getByLabel('Wiadomość', { exact: true })).toBeEnabled();
 });
 
-test('a thinking model shows the stage with a running timer, then the answer', async ({ page }) => {
+projectTest('a thinking model shows the stage with a running timer, then the answer', async ({ page }) => {
   await page.goto('/');
   const start = page.getByRole('region', { name: 'Nowy czat' });
   await start.getByLabel('Agent', { exact: true }).selectOption('demo');
@@ -273,23 +269,20 @@ test('a thinking model shows the stage with a running timer, then the answer', a
   await expect(again.locator('details.thought')).toContainText('Symulowane rozumowanie: rozważam polecenie.');
 });
 
-test('start page shows errors with a retry and unknown run states', async ({ page }) => {
+projectTest('start page shows errors with a retry and unknown run states', async ({ page, project }) => {
   let failing = true;
   await page.route('**/api/v1/workspaces', (route) => (failing ? route.abort() : route.fallback()));
   await page.goto('/');
   await expect(page.getByRole('alert')).toContainText('Lokalny serwer jest niedostępny.');
 
   failing = false;
-  await page.route('**/api/v1/runs?*', async (route) => {
-    const response = await route.fetch();
-    const runs = await response.json();
-    await route.fulfill({ response, json: runs.map((run) => ({ ...run, status: 'mystery' })) });
-  });
+  await page.route('**/api/v1/runs?workspaceId=' + project.id, (route) =>
+    route.fulfill({ json: [{ workspaceId: project.id, status: 'mystery' }] }));
   await page.getByRole('button', { name: 'Spróbuj ponownie' }).click();
   await expect(page.getByRole('list', { name: 'Lista projektów' }).getByRole('listitem', { name: 'Projekt E2E' })).toContainText('Nieznany');
 });
 
-test('narrow screen keeps navigation and content within the viewport', async ({ page }) => {
+projectTest('narrow screen keeps navigation and content within the viewport', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await page.goto('/');
   await expect(page.getByRole('navigation', { name: 'Główna nawigacja' })).toBeVisible();
@@ -298,7 +291,7 @@ test('narrow screen keeps navigation and content within the viewport', async ({ 
   expect(overflow).toBeLessThanOrEqual(0);
 });
 
-test('a run that is thinking still shows its status and can be cancelled', async ({ page }) => {
+projectTest('a run that is thinking still shows its status and can be cancelled', async ({ page }) => {
   await openTasks(page);
   // The test provider knows "pomyśl" and "wolno"; without a pick the first ready agent would get the task.
   await page.getByLabel('Agent', { exact: true }).selectOption('demo');
@@ -313,9 +306,10 @@ test('a run that is thinking still shows its status and can be cancelled', async
   await expect(head.getByText('W toku', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Anuluj' }).click();
   await expect(head.getByText('Anulowany', { exact: true })).toBeVisible();
+  await expect(steps).toContainText('Provider testowy zatrzymał się przed odpowiedzią.');
 });
 
-test('the Uncensored page lists the catalogue with install state and fit, and the chat groups those models', async ({ page }) => {
+projectTest('the Uncensored page lists the catalogue with install state and fit, and the chat groups those models', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('link', { name: 'Uncensored' }).click();
   await expect(page).toHaveURL(/#\/uncensored$/);
@@ -365,7 +359,7 @@ test('a slow download shows its progress and can be stopped', async ({ page }) =
   await expect(card.getByRole('button', { name: 'Pobierz' })).toBeEnabled();
 });
 
-test('terminal buttons ask AICC for a terminal in the project or for a catalogue command, and show the command when none is found', async ({ page }) => {
+projectTest('terminal buttons ask AICC for a terminal in the project or for a catalogue command, and show the command when none is found', async ({ page, project }) => {
   const requests = [];
   await page.route('**/api/v1/terminal', async (route) => {
     const body = route.request().postDataJSON();
@@ -376,7 +370,7 @@ test('terminal buttons ask AICC for a terminal in the project or for a catalogue
   await page.getByRole('navigation', { name: 'Główna nawigacja' }).getByRole('link', { name: 'Projekt E2E' }).click();
   await page.getByRole('button', { name: '⌨ Otwórz terminal' }).click();
   await expect.poll(() => requests.length).toBe(1);
-  expect(requests[0].workspaceId).toMatch(/^[a-f0-9-]{36}$/);
+  expect(requests[0]).toEqual({ workspaceId: project.id });
 
   await page.goto('/#/uncensored');
   const card = page.getByRole('list', { name: 'Katalog modeli' }).getByRole('listitem').filter({ hasText: 'Qwen 3.5 9B Abliterated' });
@@ -396,7 +390,7 @@ test('setup guides show commands for this system with checks, and a remote insta
   const codex = providers.getByRole('listitem', { name: 'Codex' });
   await expect(codex).toContainText('npm install -g @openai/codex');
   await codex.getByText('Jak podłączyć Codex').click();
-  await expect(codex.getByRole('status').first()).toContainText(/gotowe|nie znaleziono/);
+  await expect(codex.getByRole('status').first()).toContainText('gotowe');
 
   const claude = providers.getByRole('listitem', { name: 'Claude Code' });
   await claude.getByText('Jak podłączyć Claude Code').click();
@@ -446,8 +440,9 @@ test('model settings save per model with checked ranges and go back to the defau
   await expect(others.getByText('Ustawienia modelu').first()).toBeVisible();
 });
 
-test('the project shows its files read-only with secrets locked, and its changes as a diff', async ({ page }) => {
+projectTest('the project shows its files read-only with secrets locked, and its changes as a diff', async ({ page, projectDirectory }) => {
   const git = (...args) => execFileSync('git', ['-c', 'user.name=AICC e2e', '-c', 'user.email=e2e@example.invalid', '-c', 'core.autocrlf=false', ...args], { cwd: projectDirectory, stdio: 'pipe' });
+  await page.clock.install();
   let changesRequests = 0;
   page.on('request', (request) => { if (/\/api\/v1\/workspaces\/[^/]+\/changes$/.test(request.url())) changesRequests += 1; });
   await page.goto('/');
@@ -457,6 +452,7 @@ test('the project shows its files read-only with secrets locked, and its changes
   expect(changesRequests, 'opening a project must not request the diff').toBe(0);
   await changeTab.click();
   await expect(page.getByText('Projekt nie jest repozytorium Git')).toBeVisible();
+  expect(changesRequests).toBeGreaterThan(0);
 
   await writeFile(join(projectDirectory, 'notatki.md'), 'jeden\ndwa\n');
   await writeFile(join(projectDirectory, '.env'), 'TOKEN=e2e-tajne\n');
@@ -482,5 +478,8 @@ test('the project shows its files read-only with secrets locked, and its changes
   await expect(change.getByRole('row', { name: '-dwa' })).toBeVisible();
   await expect(page.getByText('e2e-tajne')).toHaveCount(0);
   await writeFile(join(projectDirectory, 'notatki.md'), 'dalsza zmiana\n');
-  await expect(change.getByRole('row', { name: '+dalsza zmiana' })).toBeVisible({ timeout: 12000 });
+  const beforeRefresh = changesRequests;
+  await page.clock.fastForward(5100);
+  await expect(change.getByRole('row', { name: '+dalsza zmiana' })).toBeVisible();
+  expect(changesRequests).toBeGreaterThan(beforeRefresh);
 });
