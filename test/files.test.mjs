@@ -75,8 +75,12 @@ test('a preview shows text up to 1 MB and never a secret, an ignored file or a p
   assert.equal(readme.status, 200);
   assert.deepEqual({ kind: readme.body.kind, content: readme.body.content }, { kind: 'text', content: 'pierwsza\ndruga\ntrzecia\n' });
   assert.equal((await preview('src/app.ts')).body.content, 'export const a = 1;\n');
-  assert.deepEqual([(await preview('dane.bin')).body.kind, (await preview('dane.bin')).body.content], ['binary', null]);
-  assert.deepEqual([(await preview('duzy.txt')).body.kind, (await preview('duzy.txt')).body.content], ['too-large', null]);
+  for (const [file, kind] of [['dane.bin', 'binary'], ['duzy.txt', 'too-large']]) {
+    const { status, body } = await preview(file);
+    assert.equal(status, 200, file);
+    assert.equal(body.kind, kind, file);
+    assert.equal(body.content, null, file);
+  }
   const secret = await preview('.env');
   assert.equal(secret.status, 403);
   assert.ok(!JSON.stringify(secret.body).includes('tajne'));
