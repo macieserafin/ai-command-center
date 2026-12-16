@@ -175,6 +175,7 @@ projectTest('Claude Code runs on the subscription the owner signed in to, with t
     await page.goto('/#/ustawienia');
     const claude = page.getByRole('region', { name: 'Połączenia z agentami' }).getByRole('listitem', { name: 'Claude Code' });
     await expect(claude).toContainText('Tryb: Subskrypcja Claude');
+    await expect(page.getByText('owner@example.com')).toHaveCount(0);
     await expect(claude).toContainText('Logujesz się sam w Claude Code, na własny użytek');
     await expect(claude).toContainText('zużywają limit subskrypcji Claude');
 
@@ -244,6 +245,7 @@ projectTest('the owner cancels a chat answer', async ({ page }) => {
 });
 
 projectTest('a thinking model shows the stage with a running timer, then the answer', async ({ page }) => {
+  await page.clock.install();
   await page.goto('/');
   const start = page.getByRole('region', { name: 'Nowy czat' });
   await start.getByLabel('Agent', { exact: true }).selectOption('demo');
@@ -251,8 +253,14 @@ projectTest('a thinking model shows the stage with a running timer, then the ans
   await start.getByLabel('Pierwsza wiadomość').press('Enter');
   await expect(page).toHaveURL(/#\/czaty\//);
   const answer = page.getByRole('list', { name: 'Wiadomości' }).getByRole('article', { name: 'Odpowiedź: Provider testowy' });
-  await expect(answer.getByText(/^Model myśli… · \d+ s$/)).toBeVisible();
   await expect(answer.locator('details.thought[open]')).toContainText('Symulowane rozumowanie');
+  await page.clock.fastForward(1100);
+  const timer = answer.getByText(/^Model myśli… · \d+ s$/);
+  await expect(timer).toBeVisible();
+  const elapsed = async () => Number((await timer.innerText()).match(/(\d+) s$/)[1]);
+  const first = await elapsed();
+  await page.clock.fastForward(1100);
+  await expect.poll(elapsed).toBeGreaterThan(first);
   await expect(answer).toContainText('Symulowana odpowiedź na: pomyśl i odpowiedz');
   await expect(answer).not.toContainText('Model myśli');
   const thought = answer.locator('details.thought');
