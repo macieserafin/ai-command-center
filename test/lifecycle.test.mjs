@@ -6,9 +6,10 @@ import { test } from 'node:test';
 import { createApp } from '../apps/control-plane/dist/app.js';
 import { cancelPath, runEventsPath, runPath, RUNS_PATH, SESSION_PATH, WORKSPACES_PATH } from '../packages/contracts/dist/index.js';
 import { chatPrompt } from '../packages/providers/dist/index.js';
-import { createRunStore, openDatabase } from '../packages/storage/dist/index.js';
+import { createConversationStore, createRunStore, openDatabase } from '../packages/storage/dist/index.js';
 import { fileURLToPath } from 'node:url';
-import { CONVERSATIONS_PATH } from '../packages/contracts/dist/index.js';
+import { EventEmitter } from 'node:events';
+import { createRunner } from '../apps/control-plane/dist/runner.js';
 import { startFakeOllama } from './fixtures/fake-ollama.mjs';
 
 const fakeCodex = fileURLToPath(new URL('./fixtures/fake-codex.mjs', import.meta.url));
@@ -40,19 +41,32 @@ async function start(context, options = {}) {
     return (await call(WORKSPACES_PATH, { method: 'POST', body: JSON.stringify({ name, directory: path }) })).body;
   };
   const until = async (runId, predicate) => {
+    let lastStatus;
     for (let attempt = 0; attempt < 200; attempt += 1) {
       const current = (await call(runPath(runId))).body;
+      lastStatus = current.status;
       if (predicate(current)) return current;
       await sleep(50);
     }
-    throw new Error(`run ${runId} did not reach the expected state`);
+    throw new Error(`run ${runId} did not reach the expected state, last status: ${lastStatus}`);
   };
-  const kinds = async (runId) => {
+  const events = async (runId) => {
     const response = await fetch(new URL(runEventsPath(runId), origin), { headers: { cookie } });
     const text = await response.text();
-    return text.split('\n').filter((line) => line.startsWith('data: ')).map((line) => JSON.parse(line.slice(6)).kind);
+    return text.split('\n').filter((line) => line.startsWith('data: ')).map((line) => JSON.parse(line.slice(6)));
   };
-  return { call, run, until, kinds, origin, cookie, workspace, addWorkspace, directory };
+  const cancel = async (job, label) => {
+    const response = await call(cancelPath(job.id), { method: 'POST', body: '{}' });
+    const describe = (status) => `${label}: cancel HTTP ${response.status}, status ${status}, ${Date.now() - Date.parse(job.createdAt)} ms since enqueue`;
+    assert.equal(response.status, 202, describe(response.body?.run?.status));
+    assert.ok(['cancelling', 'cancelled'].includes(response.body.status), describe(response.body.status));
+    const done = await until(job.id, (current) => !active(current.status));
+    const history = await events(job.id);
+    const reason = done.status === 'interrupted' ? history.at(-1)?.message : '';
+    assert.equal(done.status, 'cancelled', `${describe(done.status)}: ${history.map((event) => event.kind).join(' → ')} ${reason}`);
+    return history.map((event) => event.kind);
+  };
+  return { call, run, until, cancel, origin, cookie, workspace, addWorkspace, directory };
 }
 
 test('the store cancels a queued run at once and waits for confirmation of a running one', async () => {
@@ -78,15 +92,10 @@ test('the store cancels a queued run at once and waits for confirmation of a run
 });
 
 test('cancel through the API: a running demo run stops, finished and unknown runs are refused', { timeout: 20000 }, async (context) => {
-  const { call, run, until, kinds, origin, cookie } = await start(context);
+  const { call, run, until, cancel, origin, cookie } = await start(context);
   const slow = await run('odpowiadaj wolno');
   await until(slow.id, (current) => current.status === 'running');
-  const accepted = await call(cancelPath(slow.id), { method: 'POST', body: '{}' });
-  assert.equal(accepted.status, 202);
-  assert.ok(['cancelling', 'cancelled'].includes(accepted.body.status));
-  const done = await until(slow.id, (current) => current.status === 'cancelled');
-  assert.equal(done.status, 'cancelled');
-  const seen = await kinds(slow.id);
+  const seen = await cancel(slow, 'demo');
   assert.deepEqual(seen.filter((kind) => kind !== 'log'), ['queued', 'running', 'cancelling', 'cancelled']);
 
   assert.equal((await call(cancelPath(slow.id), { method: 'POST', body: '{}' })).status, 409, 'a finished run cannot be cancelled');
@@ -101,14 +110,12 @@ test('cancel through the API: a running demo run stops, finished and unknown run
 test('cancelling an Ollama answer closes the stream', { timeout: 20000 }, async (context) => {
   const ollama = await startFakeOllama();
   context.after(() => ollama.close());
-  const { call, run, until } = await start(context, { ollamaHost: ollama.host });
+  const { cancel, run, until } = await start(context, { ollamaHost: ollama.host });
   const slow = await run('pisz', { provider: 'ollama', model: 'slow:latest' });
   await until(slow.id, (current) => current.status === 'running');
-  await context.waitFor(() => ollama.state.chats === 1);
-  await call(cancelPath(slow.id), { method: 'POST', body: '{}' });
-  const done = await until(slow.id, (current) => !['running', 'cancelling'].includes(current.status));
-  assert.equal(done.status, 'cancelled');
-  await context.waitFor(() => ollama.state.closedStreams === 1);
+  await context.waitFor(() => assert.ok(ollama.state.chats === 1, 'Ollama request not observed'));
+  await cancel(slow, 'Ollama stream');
+  await context.waitFor(() => assert.ok(ollama.state.closedStreams === 1, 'Ollama stream still open'));
 });
 
 test('the next agent learns that an answer was cancelled', () => {
@@ -118,48 +125,97 @@ test('the next agent learns that an answer was cancelled', () => {
 
 const active = (status) => ['queued', 'running', 'cancelling'].includes(status);
 
-test('runs of different agents work side by side, each agent within its parallel limit', { timeout: 30000 }, async (context) => {
-  const ollama = await startFakeOllama();
-  context.after(() => ollama.close());
-  const { call, run, until } = await start(context, { ollamaHost: ollama.host, parallel: { demo: 2, ollama: 1 } });
-  const first = await run('pierwsze wolno');
-  const second = await run('drugie wolno');
-  const third = await run('trzecie wolno');
-  const model = await run('pisz', { provider: 'ollama', model: 'slow:latest' });
-  const waiting = await run('czekaj', { provider: 'ollama', model: 'slow:latest' });
-  await until(first.id, (current) => current.status === 'running');
-  await until(second.id, (current) => current.status === 'running');
-  await until(model.id, (current) => current.status === 'running');
-  await context.waitFor(() => ollama.state.chats === 1);
-  assert.equal((await call(runPath(third.id))).body.status, 'queued', 'a third demo run waits for a free slot');
-  assert.equal((await call(runPath(waiting.id))).body.status, 'queued', 'the second Ollama run waits for the first');
-
-  await call(cancelPath(first.id), { method: 'POST', body: '{}' });
-  await until(third.id, (current) => current.status === 'running');
-  await call(cancelPath(model.id), { method: 'POST', body: '{}' });
-  await until(waiting.id, (current) => current.status === 'running');
-  for (const id of [second.id, third.id, waiting.id]) await call(cancelPath(id), { method: 'POST', body: '{}' });
-  for (const [label, job] of Object.entries({ first, second, third, model, waiting })) {
-    const finished = await until(job.id, (current) => !active(current.status));
-    assert.equal(finished.status, 'cancelled', `${label} ended as ${finished.status}`);
+function controlledQueue(context) {
+  const db = openDatabase(':memory:');
+  context.after(() => db.close());
+  db.prepare("INSERT INTO workspaces (id, name, directory, created_at) VALUES ('w', 'W', '/w', '2026-01-01T00:00:00.000Z')").run();
+  const store = createRunStore(db);
+  const workers = new Map();
+  const runner = createRunner(store, {
+    parallel: { demo: 2, ollama: 1 },
+    maximumRunMs: { demo: 15000, ollama: 15000 },
+    ollamaHost: 'http://127.0.0.1:9',
+  }, () => {
+    const child = new EventEmitter();
+    child.kill = () => true;
+    child.send = (input, callback) => {
+      if (input.kind === 'cancel') child.cancelRequested = true;
+      else workers.set(input.prompt, child);
+      callback(null);
+    };
+    return child;
+  });
+  let sequence = 0;
+  function enqueue(prompt, provider = 'demo', conversationId = null) {
+    const { run } = store.enqueue({ workspaceId: 'w', prompt, provider, conversationId }, prompt, ++sequence);
+    return run.id;
   }
+  function finish(prompt) {
+    const child = workers.get(prompt);
+    assert.ok(child, `missing worker for ${prompt}`);
+    child.emit('message', { kind: 'result', message: 'done' });
+    child.emit('close');
+  }
+  return { db, store, workers, enqueue, finish, tick: runner.tick };
+}
+
+test('the queue fills two demo slots and one Ollama slot independently', (context) => {
+  const { enqueue, workers, tick, store, finish } = controlledQueue(context);
+  enqueue('first');
+  enqueue('second');
+  const third = enqueue('third');
+  enqueue('model', 'ollama');
+  const waiting = enqueue('waiting', 'ollama');
+  tick();
+  assert.deepEqual([...workers.keys()], ['first', 'second', 'model']);
+  assert.equal(store.get(third).status, 'queued');
+  assert.equal(store.get(waiting).status, 'queued');
+  finish('first');
+  tick();
+  assert.equal(store.get(third).status, 'running');
+  assert.equal(store.get(waiting).status, 'queued');
+  finish('model');
+  tick();
+  assert.equal(store.get(waiting).status, 'running');
 });
 
-test('a chat message waits for the earlier one even when its agent is free', { timeout: 20000 }, async (context) => {
-  const { call, run, until, workspace } = await start(context, { parallel: { demo: 4 } });
-  const chat = (await call(CONVERSATIONS_PATH, { method: 'POST', body: JSON.stringify({ workspaceId: workspace.id }) })).body;
-  const first = await run('najpierw wolno', { conversationId: chat.id });
-  const second = await run('potem', { conversationId: chat.id });
-  const other = await run('osobne zadanie');
-  await until(first.id, (current) => current.status === 'running');
-  assert.equal((await until(other.id, (current) => current.status === 'succeeded')).status, 'succeeded', 'a standalone task does not wait');
-  assert.equal((await call(runPath(second.id))).body.status, 'queued');
-  await call(cancelPath(first.id), { method: 'POST', body: '{}' });
-  assert.equal((await until(second.id, (current) => !active(current.status))).status, 'succeeded', 'the next message runs after the first ends');
+test('a cancellation holds the slot until the worker confirms and exits', (context) => {
+  const { enqueue, workers, tick, store } = controlledQueue(context);
+  const current = enqueue('active', 'ollama');
+  const next = enqueue('waiting', 'ollama');
+  tick();
+  assert.equal(store.cancel(current, Date.now()).outcome, 'accepted');
+  tick();
+  const worker = workers.get('active');
+  assert.equal(worker.cancelRequested, true);
+  assert.equal(store.get(current).status, 'cancelling');
+  assert.equal(store.get(next).status, 'queued');
+  worker.emit('message', { kind: 'cancelled', message: 'confirmed' });
+  tick();
+  assert.equal(store.get(current).status, 'cancelled');
+  assert.equal(store.get(next).status, 'queued', 'a worker still exiting occupies its slot');
+  worker.emit('close');
+  tick();
+  assert.equal(store.get(next).status, 'running');
+});
+
+test('a chat waits for the previous message while a standalone task starts', (context) => {
+  const { enqueue, tick, store, db, finish } = controlledQueue(context);
+  const chat = createConversationStore(db).create('w', 'Chat', 0);
+  const first = enqueue('first', 'demo', chat.id);
+  const second = enqueue('second', 'demo', chat.id);
+  const other = enqueue('independent');
+  tick();
+  assert.equal(store.get(first).status, 'running');
+  assert.equal(store.get(second).status, 'queued');
+  assert.equal(store.get(other).status, 'running');
+  finish('first');
+  tick();
+  assert.equal(store.get(second).status, 'running');
 });
 
 test('two Codex runs in two projects run at once, each in its own directory', { timeout: 30000 }, async (context) => {
-  const { call, run, until, workspace, addWorkspace, directory } = await start(context, { codexExecutable: fakeCodex, parallel: { codex: 2 } });
+  const { call, run, until, cancel, workspace, addWorkspace, directory } = await start(context, { codexExecutable: fakeCodex, parallel: { codex: 2 } });
   const home = join(directory, 'codex-home');
   await mkdir(home);
   const previous = process.env.CODEX_HOME;
@@ -179,8 +235,7 @@ test('two Codex runs in two projects run at once, each in its own directory', { 
       .map((line) => JSON.parse(line)).filter((entry) => entry.threadStart);
   }
   assert.deepEqual(starts.map((entry) => entry.threadStart.cwd).sort(), [workspace.directory, other.directory].sort());
-  for (const id of [a.id, b.id]) await call(cancelPath(id), { method: 'POST', body: '{}' });
-  for (const id of [a.id, b.id]) assert.equal((await until(id, (current) => !active(current.status))).status, 'cancelled');
+  await Promise.all([cancel(a, 'Codex first workspace'), cancel(b, 'Codex second workspace')]);
 });
 
 const alive = (pid) => {

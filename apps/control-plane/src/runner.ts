@@ -61,13 +61,26 @@ function stopWorker(child: ChildProcess): void {
 }
 
 export function startRunner(app: FastifyInstance, store: ReturnType<typeof createRunStore>, options: RunnerOptions): void {
+  const runner = createRunner(store, options);
+  let timer: ReturnType<typeof setInterval> | undefined;
+  app.addHook('onReady', async () => {
+    timer = setInterval(runner.tick, 200);
+    timer.unref();
+  });
+  app.addHook('preClose', async () => {
+    clearInterval(timer);
+    runner.stop();
+  });
+}
+
+/** One scheduler per store. The host controls when to dispatch work and how to start a worker. */
+export function createRunner(store: ReturnType<typeof createRunStore>, options: RunnerOptions, forkWorker = fork) {
   interface Active {
     child: ChildProcess; runId: string; token: string; deadline: number; provider: ProviderId; cancelSentAt?: number;
     /** Set once AICC has recorded the end and stopped the worker; it is only waited for after that. */
     stopped?: boolean;
   }
   const active = new Map<string, Active>();
-  let timer: ReturnType<typeof setInterval> | undefined;
   let stopping = false;
 
   /** Records how the run ended and stops its worker, once: a second SIGTERM would kill it mid-cleanup. */
@@ -128,7 +141,7 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
     try {
       // The worker gets no environment, except what Codex needs to find its login and the network.
       const env = claim.provider === 'codex' ? codexEnvironment() : claim.provider === 'claude' ? claudeEnvironment() : {};
-      child = fork(workerEntry, [], { execArgv: [], env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+      child = forkWorker(workerEntry, [], { execArgv: [], env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
     } catch {
       store.complete(claim.runId, claim.token, 'failed', 'Worker nie uruchomił się.', Date.now());
       return;
@@ -194,16 +207,12 @@ export function startRunner(app: FastifyInstance, store: ReturnType<typeof creat
     });
   }
 
-  app.addHook('onReady', async () => {
-    timer = setInterval(tick, 200);
-    timer.unref();
-  });
-  app.addHook('preClose', async () => {
+  function stop(): void {
     stopping = true;
-    clearInterval(timer);
     for (const run of active.values()) {
       if (run.stopped) continue;
       end(run, 'Control plane został zatrzymany.', Date.now());
     }
-  });
+  }
+  return { tick, stop };
 }
