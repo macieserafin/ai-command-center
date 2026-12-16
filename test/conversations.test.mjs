@@ -159,7 +159,7 @@ test('switching agents mid-chat hands the whole conversation to the next agent',
   assert.match(ollama.state.lastMessages[7].content, /\[AICC: odpowiedź przerwana, mogła być niepełna\]/, 'an interrupted answer is marked');
 });
 
-test('history keeps the newest exchanges within the limit and a task gets none', () => {
+test('tasks omit history and a failed chat answer is marked explicitly', () => {
   assert.equal(chatPrompt([], 'zadanie'), 'zadanie');
   const prompt = chatPrompt([
     { role: 'user', text: 'a' },
@@ -196,7 +196,7 @@ test('settings report the configuration without secrets', { timeout: 15000 }, as
     if (previous === undefined) delete process.env.ANTHROPIC_API_KEY;
     else process.env.ANTHROPIC_API_KEY = previous;
   });
-  const { call, directory } = await start(context, { claudeBudgetUsd: 0.75 });
+  const { call, directory } = await start(context, { claudeBudgetUsd: 0.75, environment: async () => ({ ...process.env }) });
   const settings = await call(SETTINGS_PATH);
   assert.equal(settings.status, 200);
   assert.equal(settings.body.databaseFile, join(directory, 'aicc.sqlite'));
@@ -216,7 +216,7 @@ async function withHome(context, name, value) {
   });
 }
 
-test('the same agent resumes its own session; another agent or a lost session falls back to the history', { timeout: 40000 }, async (context) => {
+async function resumeFixture(context) {
   const ollama = await startFakeOllama();
   context.after(() => ollama.close());
   const { call, workspace, directory } = await start(context, {
@@ -247,6 +247,11 @@ test('the same agent resumes its own session; another agent or a lost session fa
     return detail;
   };
 
+  return { send, claudeRuns, claudeHome, codexHome, observed };
+}
+
+test('Claude resumes a session and falls back to history after switching agents or losing it', { timeout: 30000 }, async (context) => {
+  const { send, claudeRuns, claudeHome } = await resumeFixture(context);
   await send('Pierwsze', 'claude', 'sonnet');
   assert.equal((await claudeRuns()).at(-1).argv.includes('--resume'), false);
   await send('Drugie', 'claude', 'sonnet');
@@ -268,6 +273,10 @@ test('the same agent resumes its own session; another agent or a lost session fa
   assert.match(fresh.prompt, /### Nowa wiadomość użytkownika\nPiąte$/);
   assert.equal(fallback.messages.at(-1).reply, 'Sprawdzam plik.\n\nREADME opisuje projekt.');
 
+});
+
+test('Codex resumes read-only and starts over if its thread is lost', { timeout: 20000 }, async (context) => {
+  const { send, codexHome, observed } = await resumeFixture(context);
   await send('Codex raz', 'codex');
   await send('Codex dwa', 'codex');
   const codex = await observed(codexHome);
@@ -290,10 +299,13 @@ test('a reasoning model keeps its reasoning with the message, out of the history
   }).then(() => settle(call, chat.id));
   const first = (await send('r1', 'Pytanie', 'thinker:latest')).messages[0];
   assert.equal(first.thinking, 'Użytkownik pyta, odpowiem.');
-  assert.ok(first.thinkingSeconds >= 1, 'the thinking time is measured');
   assert.equal(first.reply, 'Echo: Pytanie.');
   await send('r2', 'Dalej', 'demo-model:latest');
-  assert.ok(!JSON.stringify(ollama.state.lastMessages).includes('Użytkownik'), 'the reasoning is not sent as history');
+  assert.deepEqual(ollama.state.lastMessages, [
+    { role: 'user', content: 'Pytanie' },
+    { role: 'assistant', content: 'Echo: Pytanie.' },
+    { role: 'user', content: 'Dalej' },
+  ], 'only the answer reaches the next turn');
   const plain = (await settle(call, chat.id)).messages[1];
   assert.equal(plain.thinking, '');
   assert.equal(plain.thinkingSeconds, null);
@@ -316,5 +328,6 @@ test('thinking time runs from the first reasoning to the first answer text; one 
   const [burst, measured] = createConversationStore(db).get(chat.id).messages;
   assert.equal(burst.thinking, 'Całe naraz.');
   assert.equal(burst.thinkingSeconds, null, 'one burst of reasoning gives no duration, not a made-up "1 s"');
+  assert.equal(measured.thinking, 'Najpierw potem.');
   assert.equal(measured.thinkingSeconds, 4, 'from the first reasoning to the first answer text');
 });

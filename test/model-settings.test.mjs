@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../apps/control-plane/dist/app.js';
 import { MODEL_SETTINGS_PATH, runEventsPath, runPath, RUNS_PATH, SESSION_PATH, WORKSPACES_PATH } from '../packages/contracts/dist/index.js';
+import { runOllamaChat } from '../packages/providers/dist/index.js';
 import { startFakeOllama } from './fixtures/fake-ollama.mjs';
 import { createModelSettingsStore, openDatabase } from '../packages/storage/dist/index.js';
 
@@ -76,19 +77,29 @@ test('model settings are saved per model name and checked against their ranges',
   assert.equal((await call(MODEL_SETTINGS_PATH, { method: 'PUT', headers: { origin: 'http://evil.example' }, body: JSON.stringify(settings) })).status, 403);
 });
 
-test('an Ollama run goes with the model settings, and its steps say which', { timeout: 20000 }, async (context) => {
+test('Ollama receives durations as strings and keep-alive seconds as numbers', async (context) => {
+  const ollama = await startFakeOllama();
+  context.after(() => ollama.close());
+  for (const [keepAlive, expected] of [['10m', '10m'], ['-1', -1], ['0', 0], ['300', 300]]) {
+    const outputs = [];
+    await runOllamaChat({ host: ollama.host, model: settings.model, prompt: 'hej', settings: { keepAlive } },
+      (event) => outputs.push(event), context.signal);
+    assert.equal(outputs.at(-1).kind, 'result', keepAlive);
+    assert.equal(ollama.state.lastKeepAlive, expected, keepAlive);
+  }
+});
+
+test('an Ollama run uses stored model settings and records them in the event stream', { timeout: 20000 }, async (context) => {
   const { ollama, call, directory, events } = await open(context);
   const workspace = (await call(WORKSPACES_PATH, { method: 'POST', body: JSON.stringify({ name: 'P', directory }) })).body;
-  for (const [keepAlive, expected] of [['10m', '10m'], ['-1', -1], ['0', 0], ['300', 300]]) {
-    assert.equal((await call(MODEL_SETTINGS_PATH, { method: 'PUT', body: JSON.stringify({ ...settings, keepAlive }) })).status, 200);
-    const run = (await call(RUNS_PATH, { method: 'POST', headers: { 'idempotency-key': `keep-${keepAlive}` }, body: JSON.stringify({ workspaceId: workspace.id, prompt: 'cześć', provider: 'ollama', model: 'demo-model:latest' }) })).body;
-    for (let attempt = 0; attempt < 100 && !['succeeded', 'failed', 'interrupted'].includes((await call(runPath(run.id))).body.status); attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    assert.equal((await call(runPath(run.id))).body.status, 'succeeded');
-    assert.equal(ollama.state.lastKeepAlive, expected);
-    assert.match(await events(run.id), new RegExp(`Ustawienia modelu: kontekst 8192, temperatura 0\\.7, w pamięci ${keepAlive}, prompt systemowy`));
-  }
+  assert.equal((await call(MODEL_SETTINGS_PATH, { method: 'PUT', body: JSON.stringify({ ...settings, keepAlive: '300' }) })).status, 200);
+  const run = await call(RUNS_PATH, { method: 'POST', headers: { 'idempotency-key': 'settings' },
+    body: JSON.stringify({ workspaceId: workspace.id, prompt: 'cześć', provider: 'ollama', model: settings.model }) });
+  assert.equal(run.status, 202);
+  const history = await events(run.body.id);
+  assert.equal((await call(runPath(run.body.id))).body.status, 'succeeded');
+  assert.match(history, /Ustawienia modelu: kontekst 8192, temperatura 0\.7, w pamięci 300, prompt systemowy/);
+  assert.equal(ollama.state.lastKeepAlive, 300);
   assert.deepEqual(ollama.state.lastOptions, { num_ctx: 8192, temperature: 0.7 });
   assert.deepEqual(ollama.state.lastMessages[0], { role: 'system', content: 'Odpowiadaj po polsku.' });
 });
