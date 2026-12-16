@@ -1,11 +1,11 @@
 import { SETTINGS_PATH } from '@aicc/contracts';
-import type { AppSettings, ProviderId, ProviderStatus } from '@aicc/contracts';
+import type { AppSettings, ProviderStatus, SetupState } from '@aicc/contracts';
 import { useState } from 'react';
-import type { ReactNode } from 'react';
 import { useProviders } from './agents';
 import { api } from './api';
 import { stateText } from './providers';
 import { Empty, ErrorNotice, Loading, useResource } from './resource';
+import { GUIDES, SetupCard, SetupSteps, useSetup } from './setup';
 import { formatTime } from './status';
 
 export function Command({ children }: { children: string }) {
@@ -30,37 +30,8 @@ export function Command({ children }: { children: string }) {
   );
 }
 
-/** How to connect each agent. AICC never signs in for the owner and never sees credentials. */
-const guides: Partial<Record<ProviderId, { title: string; steps: ReactNode[] }>> = {
-  ollama: {
-    title: 'Jak podłączyć Ollama',
-    steps: [
-      <>Zainstaluj Ollama ze strony <a href="https://ollama.com/download" target="_blank" rel="noreferrer">ollama.com/download</a> i uruchom aplikację (albo <Command>ollama serve</Command>).</>,
-      <>Pobierz model, np. <Command>ollama pull llama3.2</Command></>,
-      <>Inny adres serwera ustawisz zmienną <code>AICC_OLLAMA_HOST</code> (tylko adres lokalny, np. <code>http://127.0.0.1:11434</code>).</>,
-    ],
-  },
-  codex: {
-    title: 'Jak podłączyć Codex',
-    steps: [
-      <>Zainstaluj Codex CLI: <Command>npm install -g @openai/codex</Command> albo aplikację ChatGPT z Codex.</>,
-      <>Zaloguj się sam kontem ChatGPT: <Command>codex login</Command> AICC nie obsługuje logowania.</>,
-      <>Jeśli AICC nie znajduje Codex, ustaw <code>AICC_CODEX_PATH</code> na bezwzględną ścieżkę do pliku.</>,
-    ],
-  },
-  claude: {
-    title: 'Jak podłączyć Claude Code',
-    steps: [
-      <>Zainstaluj Claude Code według <a href="https://code.claude.com/docs/en/setup" target="_blank" rel="noreferrer">instrukcji Anthropic</a>.</>,
-      <>Zaloguj się sam subskrypcją Claude: <Command>claude auth login</Command> AICC nie widzi danych logowania; runy zużywają limit subskrypcji.</>,
-      <>Zamiast subskrypcji możesz użyć klucza: <code>ANTHROPIC_API_KEY</code> oraz <code>AICC_CLAUDE_AUTH=api-key</code>. Limit kosztu runu: <code>AICC_CLAUDE_MAX_BUDGET_USD</code>.</>,
-      <>Jeśli AICC nie znajduje CLI, ustaw <code>AICC_CLAUDE_PATH</code>.</>,
-    ],
-  },
-};
-
-function ProviderCard({ provider }: { provider: ProviderStatus }) {
-  const guide = guides[provider.id];
+function ProviderCard({ provider, setup }: { provider: ProviderStatus; setup: SetupState | null }) {
+  const guide = provider.id === 'demo' ? null : provider.id;
   return (
     <li className="provider" aria-label={provider.name}>
       <p className="provider-name">
@@ -78,8 +49,8 @@ function ProviderCard({ provider }: { provider: ProviderStatus }) {
       <p className="muted small">{provider.version ? `Wersja ${provider.version} · ` : ''}Sprawdzono {formatTime(provider.checkedAt)}</p>
       {guide && (
         <details open={provider.state !== 'available'}>
-          <summary>{guide.title}</summary>
-          <ol className="steps">{guide.steps.map((step, index) => <li key={index}>{step}</li>)}</ol>
+          <summary>{GUIDES[guide].title}</summary>
+          <SetupSteps guide={guide} setup={setup} />
         </details>
       )}
     </li>
@@ -87,7 +58,12 @@ function ProviderCard({ provider }: { provider: ProviderStatus }) {
 }
 
 export function Connections() {
-  const { resource, reload } = useProviders();
+  const { resource, reload: reloadProviders } = useProviders();
+  const setup = useSetup();
+  const reload = () => {
+    reloadProviders();
+    setup.reload();
+  };
   return (
     <section className="card" aria-labelledby="providers-heading">
       <div className="card-head">
@@ -102,7 +78,7 @@ export function Connections() {
       {resource.state === 'ready' && resource.data.length === 0 && <Empty><p>Brak skonfigurowanych agentów.</p></Empty>}
       {resource.state === 'ready' && resource.data.length > 0 && (
         <ul className="providers">
-          {[...resource.data].sort((a, b) => Number(a.demo) - Number(b.demo)).map((provider) => <ProviderCard key={provider.id} provider={provider} />)}
+          {[...resource.data].sort((a, b) => Number(a.demo) - Number(b.demo)).map((provider) => <ProviderCard key={provider.id} provider={provider} setup={setup.resource.state === 'ready' ? setup.resource.data : null} />)}
         </ul>
       )}
     </section>
@@ -113,12 +89,26 @@ export function minutes(ms: number): string {
   return `${Math.round(ms / 60_000)} min`;
 }
 
+/** How to set an AICC variable on the system AICC runs on. */
+function SetVariableHint() {
+  const { resource } = useSetup();
+  if (resource.state !== 'ready') return null;
+  const example = resource.data.platform === 'win32'
+    ? 'setx AICC_OLLAMA_HOST http://127.0.0.1:11434'
+    : 'export AICC_OLLAMA_HOST=http://127.0.0.1:11434';
+  const where = resource.data.platform === 'win32'
+    ? 'Na Windows ustawisz zmienną na stałe dla swojego konta, np.:'
+    : 'Na tym systemie dopisz zmienną do ~/.zshrc albo ~/.bashrc, np.:';
+  return <p className="small">{where} <Command>{example}</Command> Potem uruchom AICC ponownie.</p>;
+}
+
 function Configuration() {
   const { resource, reload } = useResource(() => api<AppSettings>(SETTINGS_PATH), 'settings');
   return (
     <section className="card" aria-labelledby="config-heading">
       <h2 id="config-heading">Konfiguracja</h2>
-      <p className="muted small">Wartości ustawiasz zmiennymi środowiskowymi przed uruchomieniem AICC. Zmiana wymaga ponownego uruchomienia serwera.</p>
+      <p className="muted small">Wartości ustawiasz zmiennymi środowiskowymi przed uruchomieniem AICC. Zmiana wymaga ponownego uruchomienia AICC.</p>
+      <SetVariableHint />
       {resource.state === 'loading' && <Loading label="Ładowanie konfiguracji…" />}
       {resource.state === 'error' && <ErrorNotice message={resource.message} onRetry={reload} />}
       {resource.state === 'ready' && (
@@ -157,6 +147,7 @@ export function Settings() {
   return (
     <>
       <Connections />
+      <SetupCard />
       <Configuration />
       <section className="card" aria-labelledby="about-heading">
         <h2 id="about-heading">O AICC</h2>

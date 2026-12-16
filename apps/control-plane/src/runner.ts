@@ -18,8 +18,9 @@ const maximumMessage = 4096;
 
 export interface RunnerOptions {
   ollamaHost: string;
-  codexExecutable: () => string | null;
-  claudeExecutable: () => string | null;
+  codexExecutable: (env: NodeJS.ProcessEnv) => string | null;
+  claudeExecutable: (env: NodeJS.ProcessEnv) => string | null;
+  environment: () => Promise<NodeJS.ProcessEnv>;
   claudeBudgetUsd: number;
   /** Upper bound for one run, per provider. */
   maximumRunMs: Record<ProviderId, number>;
@@ -81,6 +82,8 @@ export function createRunner(store: ReturnType<typeof createRunStore>, options: 
     stopped?: boolean;
   }
   const active = new Map<string, Active>();
+  type Claim = NonNullable<ReturnType<typeof store.claim>>;
+  const preparing = new Map<string, Claim>();
   let stopping = false;
 
   /** Records how the run ended and stops its worker, once: a second SIGTERM would kill it mid-cleanup. */
@@ -108,7 +111,7 @@ export function createRunner(store: ReturnType<typeof createRunStore>, options: 
 
   /** Agents with a free slot under their parallel limit. A stopped worker holds its slot until it exits. */
   function freeProviders(): ProviderId[] {
-    const busy = (provider: ProviderId) => [...active.values()].filter((run) => run.provider === provider).length;
+    const busy = (provider: ProviderId) => [...active.values(), ...preparing.values()].filter((run) => run.provider === provider).length;
     return (Object.keys(options.parallel) as ProviderId[]).filter((provider) => busy(provider) < options.parallel[provider]);
   }
 
@@ -119,28 +122,41 @@ export function createRunner(store: ReturnType<typeof createRunStore>, options: 
     for (let providers = freeProviders(); providers.length > 0; providers = freeProviders()) {
       const claim = store.claim(now, leaseMs, providers);
       if (!claim) return;
-      launch(claim, now);
+      if (claim.provider === 'codex' || claim.provider === 'claude') {
+        preparing.set(claim.runId, claim);
+        void prepare(claim);
+      } else {
+        launch(claim, now, null, {});
+      }
     }
   }
 
-  function launch(claim: NonNullable<ReturnType<typeof store.claim>>, now: number): void {
+  async function prepare(claim: Claim): Promise<void> {
     let executable: string | null = null;
-    if (claim.provider === 'codex' || claim.provider === 'claude') {
-      const name = claim.provider === 'codex' ? 'Codex' : 'Claude Code';
-      try {
-        executable = claim.provider === 'codex' ? options.codexExecutable() : options.claudeExecutable();
-      } catch {
-        executable = null;
-      }
-      if (!executable) {
-        store.complete(claim.runId, claim.token, 'failed', `Nie znaleziono ${name}. Tura nie została rozpoczęta.`, now);
-        return;
-      }
+    let env: NodeJS.ProcessEnv = {};
+    try {
+      env = await options.environment();
+      executable = claim.provider === 'codex' ? options.codexExecutable(env) : options.claudeExecutable(env);
+    } catch {
+      // Discovery failed. The worker must not be started.
     }
+    preparing.delete(claim.runId);
+    if (stopping) return;
+    const now = Date.now();
+    if (!store.renew(claim.runId, claim.token, now, leaseMs)) return;
+    if (store.cancelRequested(claim.runId)) {
+      store.complete(claim.runId, claim.token, 'cancelled', 'Zatrzymano przed uruchomieniem agenta.', now);
+    } else if (!executable) {
+      const name = claim.provider === 'codex' ? 'Codex' : 'Claude Code';
+      store.complete(claim.runId, claim.token, 'failed', `Nie znaleziono ${name}. Tura nie została rozpoczęta.`, now);
+    } else {
+      launch(claim, now, executable, claim.provider === 'codex' ? codexEnvironment(env) : claudeEnvironment(env));
+    }
+  }
+
+  function launch(claim: Claim, now: number, executable: string | null, env: NodeJS.ProcessEnv): void {
     let child: ChildProcess;
     try {
-      // The worker gets no environment, except what Codex needs to find its login and the network.
-      const env = claim.provider === 'codex' ? codexEnvironment() : claim.provider === 'claude' ? claudeEnvironment() : {};
       child = forkWorker(workerEntry, [], { execArgv: [], env, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
     } catch {
       store.complete(claim.runId, claim.token, 'failed', 'Worker nie uruchomił się.', Date.now());
@@ -209,6 +225,9 @@ export function createRunner(store: ReturnType<typeof createRunStore>, options: 
 
   function stop(): void {
     stopping = true;
+    for (const claim of preparing.values()) {
+      store.complete(claim.runId, claim.token, 'interrupted', 'Control plane został zatrzymany.', Date.now());
+    }
     for (const run of active.values()) {
       if (run.stopped) continue;
       end(run, 'Control plane został zatrzymany.', Date.now());

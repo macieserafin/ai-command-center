@@ -196,7 +196,7 @@ test('settings report the configuration without secrets', { timeout: 15000 }, as
     if (previous === undefined) delete process.env.ANTHROPIC_API_KEY;
     else process.env.ANTHROPIC_API_KEY = previous;
   });
-  const { call, directory } = await start(context, { claudeBudgetUsd: 0.75 });
+  const { call, directory } = await start(context, { claudeBudgetUsd: 0.75, environment: async () => ({ ...process.env }) });
   const settings = await call(SETTINGS_PATH);
   assert.equal(settings.status, 200);
   assert.equal(settings.body.databaseFile, join(directory, 'aicc.sqlite'));

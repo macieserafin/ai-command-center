@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -47,16 +47,16 @@ const alive = (pid) => {
   }
 };
 
-test('Codex is found through AICC_CODEX_PATH or PATH, and a bad override fails fast', { skip: process.platform === 'win32', timeout: 15000 }, async (context) => {
+test('Codex is found through AICC_CODEX_PATH or PATH, and a bad override fails fast', { timeout: 15000 }, async (context) => {
   const { root } = await setup(context);
   assert.equal(resolveCodexExecutable({ AICC_CODEX_PATH: fakeCodex }), fakeCodex);
   assert.throws(() => resolveCodexExecutable({ AICC_CODEX_PATH: 'codex' }), /absolute path/);
   assert.throws(() => resolveCodexExecutable({ AICC_CODEX_PATH: join(root, 'missing') }), /absolute path/);
   const bin = join(root, 'bin');
   await mkdir(bin);
-  await writeFile(join(bin, 'codex'), '#!/bin/sh\n');
-  await chmod(join(bin, 'codex'), 0o755);
-  assert.equal(resolveCodexExecutable({ PATH: bin }), join(bin, 'codex'));
+  const executable = join(bin, process.platform === 'win32' ? 'codex.exe' : 'codex');
+  await writeFile(executable, '', { mode: 0o755 });
+  assert.equal(resolveCodexExecutable({ PATH: bin }), executable);
 });
 
 test('provider check reports login mode, models and the P1 profile with tools locked down', { timeout: 15000 }, async (context) => {

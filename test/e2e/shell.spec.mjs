@@ -383,3 +383,34 @@ test('terminal buttons ask AICC for a terminal in the project or for a catalogue
   await expect(card.getByRole('status').filter({ hasText: 'Nie znaleziono terminala' })).toContainText('ollama run huihui_ai/qwen3.5-abliterated:9b');
   expect(requests[1]).toEqual({ commandId: 'ollama-run', model: 'huihui_ai/qwen3.5-abliterated:9b' });
 });
+
+test('setup guides show commands for this system with checks, and a remote install script runs only after a confirmation', async ({ page }) => {
+  const requests = [];
+  await page.route('**/api/v1/terminal', async (route) => {
+    requests.push(route.request().postDataJSON());
+    await route.fulfill({ json: { state: 'opened', terminal: 'test' } });
+  });
+  await page.goto('/#/ustawienia');
+  const providers = page.getByRole('region', { name: 'Połączenia z agentami' });
+  const codex = providers.getByRole('listitem', { name: 'Codex' });
+  await expect(codex).toContainText('npm install -g @openai/codex');
+  await codex.getByText('Jak podłączyć Codex').click();
+  await expect(codex.getByRole('status').first()).toContainText(/gotowe|nie znaleziono/);
+
+  const claude = providers.getByRole('listitem', { name: 'Claude Code' });
+  await claude.getByText('Jak podłączyć Claude Code').click();
+  const install = claude.getByRole('listitem').filter({ hasText: 'natywnym instalatorem' });
+  await install.getByRole('button', { name: '▶ Uruchom w terminalu' }).click();
+  const confirm = page.getByRole('dialog', { name: 'Uruchomić to polecenie?' });
+  await expect(confirm).toContainText('https://claude.ai');
+  await confirm.getByRole('button', { name: 'Anuluj' }).click();
+  expect(requests).toHaveLength(0);
+  await install.getByRole('button', { name: '▶ Uruchom w terminalu' }).click();
+  await confirm.getByRole('button', { name: 'Uruchom w terminalu' }).click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0]).toEqual({ commandId: 'claude-install', confirmed: true });
+
+  const environment = page.getByRole('region', { name: 'Środowisko' });
+  await expect(environment).toContainText('OLLAMA_KV_CACHE_TYPE');
+  await expect(page.getByRole('region', { name: 'Konfiguracja' })).toContainText('Potem uruchom AICC ponownie.');
+});

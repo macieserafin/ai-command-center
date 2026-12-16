@@ -35,19 +35,29 @@ export function executableFile(path: string): boolean {
  * install locations. Returns null when it is not installed.
  */
 export function findExecutable(
-  override: string, name: string, fallbacks: string[], env: NodeJS.ProcessEnv = process.env,
+  override: string | null, name: string, fallbacks: string[], env: NodeJS.ProcessEnv = process.env,
+  /** On Windows, the package script behind an npm `.cmd` shim, e.g. `@openai/codex/bin/codex.js`; it runs on Node. */
+  npmScript?: string, platform: NodeJS.Platform = process.platform,
 ): string | null {
-  const configured = env[override];
+  const configured = override ? env[override] : undefined;
   if (configured) {
     if (!isAbsolute(configured) || !executableFile(configured)) {
       throw new Error(`${override} must be an absolute path to an existing executable`);
     }
     return configured;
   }
-  const file = process.platform === 'win32' ? `${name}.exe` : name;
-  for (const directory of (env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean)) {
+  const windows = platform === 'win32';
+  const file = windows ? `${name}.exe` : name;
+  const directories = (env.PATH ?? env.Path ?? '').split(windows ? ';' : delimiter).filter(Boolean);
+  for (const directory of directories) {
     const candidate = join(directory, file);
     if (executableFile(candidate)) return candidate;
+  }
+  if (windows && npmScript) {
+    for (const directory of directories) {
+      const script = join(directory, 'node_modules', ...npmScript.split('/'));
+      if (statSync(join(directory, `${name}.cmd`), { throwIfNoEntry: false })?.isFile() && executableFile(script)) return script;
+    }
   }
   return fallbacks.find(executableFile) ?? null;
 }

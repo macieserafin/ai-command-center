@@ -297,3 +297,9 @@ dialog form { gap: 0.8rem; }
 button.danger { background: var(--error); border-color: var(--error); color: #fff; }
 .model-card progress { width: 100%; accent-color: var(--accent); }
 .terminal-action { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.step-command { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-top: 0.3rem; }
+.steps > li { display: grid; gap: 0.2rem; }
+.check-ok { color: var(--ok); }
+.check-missing { color: var(--error); }
+.check-unknown { color: var(--muted); }
+.confirm-command { white-space: pre-wrap; overflow-wrap: anywhere; }
