@@ -1,3 +1,4 @@
+import { registerModelSettingsRoutes } from './model-settings-routes.js';
 import type { TerminalPlatform } from '@aicc/contracts';
 import { freshEnvironment, userVariables } from './environment.js';
 import { registerSetupRoutes } from './setup-routes.js';
@@ -9,7 +10,7 @@ import { cachedHardware } from './hardware.js';
 import { registerUncensoredRoutes } from './uncensored-routes.js';
 import { CONTROL_PLANE_HEALTH, HEALTH_PATH, SETTINGS_PATH } from '@aicc/contracts';
 import type { AppSettings } from '@aicc/contracts';
-import { createConversationStore, createRunStore, createWorkspaceStore, openDatabase } from '@aicc/storage';
+import { createConversationStore, createRunStore, createWorkspaceStore, openDatabase, createModelSettingsStore } from '@aicc/storage';
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import { fileURLToPath } from 'node:url';
@@ -103,7 +104,9 @@ export function createApp(databaseFile = getDatabaseFile(), options: AppOptions 
     claude: options.claudeTimeoutMs ?? getClaudeTimeoutMs(),
   };
   const parallel = { ...getParallelLimits(), ...options.parallel };
-  startRunner(app, runs, { ollamaHost, codexExecutable, claudeExecutable, claudeBudgetUsd, maximumRunMs, parallel, environment });
+  const modelSettings = createModelSettingsStore(database);
+  registerModelSettingsRoutes(app, modelSettings, session);
+  startRunner(app, runs, { ollamaHost, codexExecutable, claudeExecutable, claudeBudgetUsd, maximumRunMs, parallel, environment, modelSettings: (model) => modelSettings.get(model) });
 
   app.get(SETTINGS_PATH, async (request, reply) => {
     const blocked = session.accept(request, reply);

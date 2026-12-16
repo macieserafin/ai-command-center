@@ -1,6 +1,6 @@
 import { keepThinking, THINKING_LIMIT } from './thinking.js';
 import { RUN_BILLING, SESSION_PATTERN, USAGE_SOURCES } from '@aicc/contracts';
-import type { ProviderId, WorkerInput, WorkerOutput } from '@aicc/contracts';
+import type { ModelSettings, ProviderId, WorkerInput, WorkerOutput } from '@aicc/contracts';
 import { claudeEnvironment, codexEnvironment, killTree } from '@aicc/providers';
 import type { createRunStore } from '@aicc/storage';
 import type { FastifyInstance } from 'fastify';
@@ -18,6 +18,8 @@ const maximumMessage = 4096;
 
 export interface RunnerOptions {
   ollamaHost: string;
+  /** The owner's settings for an Ollama model, if any. */
+  modelSettings?: (model: string) => ModelSettings | null;
   codexExecutable: (env: NodeJS.ProcessEnv) => string | null;
   claudeExecutable: (env: NodeJS.ProcessEnv) => string | null;
   environment: () => Promise<NodeJS.ProcessEnv>;
@@ -59,6 +61,12 @@ function stopWorker(child: ChildProcess): void {
   setTimeout(() => {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
   }, workerKillMs).unref();
+}
+
+function withoutModel(settings: ModelSettings | null): Omit<ModelSettings, 'model'> | null {
+  if (!settings) return null;
+  const { model: _model, ...rest } = settings;
+  return rest;
 }
 
 export function startRunner(app: FastifyInstance, store: ReturnType<typeof createRunStore>, options: RunnerOptions): void {
@@ -214,6 +222,7 @@ export function createRunner(store: ReturnType<typeof createRunStore>, options: 
       executable,
       cwd: claim.provider === 'codex' || claim.provider === 'claude' ? claim.directory : null,
       budgetUsd: claim.provider === 'claude' ? options.claudeBudgetUsd : null,
+      ollamaSettings: claim.provider === 'ollama' && claim.model ? withoutModel(options.modelSettings?.(claim.model) ?? null) : null,
     };
     child.send(input, (error) => {
       if (error && !stopping) {

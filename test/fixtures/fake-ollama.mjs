@@ -60,7 +60,9 @@ export function startFakeOllama(port = 0, { extraModels = [], holdHeaders = fals
     if (request.method === 'POST' && request.url === '/api/chat') {
       let body = '';
       for await (const chunk of request) body += chunk;
-      const { model, messages } = JSON.parse(body);
+      const { model, messages, options, keep_alive: keepAlive } = JSON.parse(body);
+      state.lastOptions = options;
+      state.lastKeepAlive = keepAlive;
       if (!models.includes(model)) return json(response, 404, { error: `model "${model}" not found, try pulling it first` });
       state.chats += 1;
       state.lastMessages = messages;
