@@ -4,25 +4,50 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: Run the full suite on this system
+        type: choice
+        required: true
+        default: macos-15
+        options: [macos-15, windows-2025, ubuntu-24.04]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   verify:
+    name: ${{ github.event_name == 'workflow_dispatch' && 'manual' || 'verify' }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', inputs.os)) || fromJSON('["ubuntu-24.04","windows-2025"]') }}
+    env:
+      FULL_SUITE: ${{ matrix.os == 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm licenses:check
-      - run: pnpm test
-      - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm exec playwright test
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Check dependency licenses
+        if: env.FULL_SUITE == 'true'
+        run: pnpm licenses:check
+      - name: Build packages and applications
+        run: pnpm build
+      - name: Run Node tests
+        run: node --test test/*.test.mjs
+      - name: Install Chromium headless shell
+        if: env.FULL_SUITE == 'true'
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Run browser tests
+        if: env.FULL_SUITE == 'true'
+        run: pnpm exec playwright test

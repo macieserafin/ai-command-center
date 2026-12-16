@@ -41,6 +41,7 @@ test('a fragmented stream becomes model output with measured usage', async (cont
   const outputs = await chat(fake.host, 'demo-model:latest');
   const text = outputs.filter((output) => output.kind === 'output').map((output) => output.message).join('');
   assert.equal(text, 'Echo: hej.');
+  assert.ok(!outputs.some((event) => event.kind === 'thinking' || (event.kind === 'log' && event.message.startsWith('Model myśl'))));
   assert.deepEqual(outputs.find((output) => output.kind === 'usage').usage, { source: 'ollama', inputTokens: 12, outputTokens: 3, inferenceMs: 42, estimatedCostUsd: null, billing: null });
   assert.equal(outputs.at(-1).kind, 'result');
 });
@@ -48,11 +49,16 @@ test('a fragmented stream becomes model output with measured usage', async (cont
 test('a reasoning model reports the thinking stage, its length and the reasoning apart from the answer', async (context) => {
   const fake = await startFakeOllama();
   context.after(fake.close);
-  const outputs = await chat(fake.host, 'thinker:latest');
+  let now = Date.now();
+  context.mock.method(Date, 'now', () => now);
+  const outputs = [];
+  await runOllamaChat({ host: fake.host, model: 'thinker:latest', prompt: 'hej' }, (event) => {
+    outputs.push(event);
+    if (event.kind === 'log' && event.message === 'Model myśli…') now += 3000;
+  }, new AbortController().signal);
   const logs = outputs.filter((output) => output.kind === 'log').map((output) => output.message);
   assert.equal(logs[1], 'Model myśli…');
-  assert.match(logs[2], /^Model myślał \d+ s, teraz pisze odpowiedź\.$/);
-  assert.ok(Number(/(\d+) s/.exec(logs[2])[1]) >= 1);
+  assert.equal(logs[2], 'Model myślał 3 s, teraz pisze odpowiedź.');
   assert.equal(outputs.filter((output) => output.kind === 'output').map((output) => output.message).join(''), 'Echo: hej.');
   assert.equal(outputs.filter((output) => output.kind === 'thinking').map((output) => output.message).join(''), 'Użytkownik pyta, odpowiem.');
   assert.ok(!outputs.some((output) => output.kind === 'output' && output.message.includes('Użytkownik')), 'the reasoning is not part of the answer');
@@ -65,13 +71,6 @@ test('reasoning written as <think> tags in the answer goes to the reasoning, eve
   const outputs = await chat(fake.host, 'tagged:latest');
   assert.equal(outputs.filter((output) => output.kind === 'thinking').map((output) => output.message).join(''), 'Rozważam pytanie.');
   assert.equal(outputs.filter((output) => output.kind === 'output').map((output) => output.message).join(''), 'Odpowiedź.');
-});
-
-test('a model without reasoning reports no thinking stage', async (context) => {
-  const fake = await startFakeOllama();
-  context.after(fake.close);
-  const outputs = await chat(fake.host, 'demo-model:latest');
-  assert.ok(!outputs.some((output) => output.kind === 'log' && output.message.startsWith('Model myśl')));
 });
 
 test('missing usage stays unknown instead of zero', async (context) => {
@@ -101,12 +100,12 @@ test('cancelling closes the transport and confirms the stop', async (context) =>
   const controller = new AbortController();
   const outputs = [];
   const running = runOllamaChat({ host: fake.host, model: 'slow:latest', prompt: 'hej' }, (event) => outputs.push(event), controller.signal);
-  await context.waitFor(() => outputs.some((event) => event.kind === 'log'));
+  await context.waitFor(() => assert.ok(outputs.some((event) => event.kind === 'log'), 'missing initial Ollama log'));
   controller.abort();
   await running;
   assert.equal(outputs.at(-1).kind, 'cancelled');
   assert.match(outputs.at(-1).message, /zamknęło połączenie z Ollama/);
-  await context.waitFor(() => fake.state.closedStreams === 1);
+  await context.waitFor(() => assert.ok(fake.state.closedStreams === 1, 'Ollama stream still open'));
 });
 
 test('a stream that breaks before done is interrupted, not failed', async (context) => {
@@ -186,9 +185,9 @@ test('cancelling while Ollama withholds headers closes the request and confirms 
   const running = runOllamaChat({ host: fake.host, model: 'slow:latest', prompt: 'x', history: [] }, (output) => {
     outputs.push(output);
   }, controller.signal);
-  await context.waitFor(() => fake.state.chats === 1);
+  await context.waitFor(() => assert.ok(fake.state.chats === 1, 'Ollama request not observed'));
   controller.abort();
-  await context.waitFor(() => fake.state.closedStreams === 1);
+  await context.waitFor(() => assert.ok(fake.state.closedStreams === 1, 'Ollama stream still open'));
   await running;
   assert.deepEqual(outputs.map((output) => output.kind), ['cancelled']);
 });

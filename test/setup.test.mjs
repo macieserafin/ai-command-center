@@ -86,14 +86,11 @@ test('a provider found after startup can be checked and used without restarting 
   assert.equal((await get(SETUP_PATH)).checks['codex-found'].detail, executable);
   assert.equal((await get(PROVIDERS_PATH)).find((provider) => provider.id === 'codex').state, 'available');
   const workspace = (await app.inject({ method: 'POST', url: WORKSPACES_PATH, headers, payload: { name: 'P', directory } })).json();
-  const run = (await app.inject({ method: 'POST', url: RUNS_PATH, headers: { ...headers, 'idempotency-key': 'post-install' }, payload: { workspaceId: workspace.id, provider: 'codex', model: 'gpt-test', prompt: 'cześć' } })).json();
-  const url = runPath(run.id);
-  let state = await get(url);
-  for (let attempt = 0; attempt < 100 && ['queued', 'running'].includes(state.status); attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    state = await get(url);
-  }
-  assert.equal(state.status, 'succeeded', JSON.stringify(state));
+  const response = await app.inject({ method: 'POST', url: RUNS_PATH, headers: { ...headers, 'idempotency-key': 'post-install' }, payload: { workspaceId: workspace.id, provider: 'codex', model: 'gpt-test', prompt: 'cześć' } });
+  assert.equal(response.statusCode, 202, response.body);
+  const url = runPath(response.json().id);
+  await context.waitFor(async () => assert.ok(!['queued', 'running'].includes((await get(url)).status)), { timeout: 10000 });
+  assert.equal((await get(url)).status, 'succeeded');
   const observations = (await readFile(join(directory, 'state.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
   assert.ok(observations.some((event) => event.threadStart?.cwd === workspace.directory));
 });

@@ -16,7 +16,7 @@ function parseEvents(stream) {
 test('fake run is idempotent and SSE can replay a durable cursor after a restart', { timeout: 10000 }, async (context) => {
   const directory = await mkdtemp(join(tmpdir(), 'aicc-demo-run-'));
   const filename = join(directory, 'database.sqlite');
-  const app = createApp(filename);
+  const app = createApp(filename, { codexExecutable: null, claudeExecutable: null, ollamaHost: 'http://127.0.0.1:9' });
   let reopened;
   context.after(async () => {
     await app.close();
@@ -60,7 +60,7 @@ test('fake run is idempotent and SSE can replay a durable cursor after a restart
   assert.ok(events.every((event, index) => !index || event.id > events[index - 1].id));
 
   await app.close();
-  reopened = createApp(filename);
+  reopened = createApp(filename, { codexExecutable: null, claudeExecutable: null, ollamaHost: 'http://127.0.0.1:9' });
   const restored = await connect(reopened);
   const replay = await fetch(new URL(url, restored.origin), {
     headers: { cookie: restored.cookie, 'last-event-id': String(events[1].id) },
@@ -161,7 +161,7 @@ test('a Claude run keeps the provider cost estimate apart from measured usage', 
     /CHECK constraint failed/,
     'an unknown billing mode is rejected',
   );
-  assert.equal(queued.outcome === undefined || queued.outcome === 'created', true);
+  assert.equal(queued.outcome, 'created');
 });
 
 test('reasoning is stored as its own event kind after the v10 migration', (context) => {
