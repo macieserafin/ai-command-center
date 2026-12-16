@@ -64,7 +64,7 @@ test('no browser falls back to the system default per platform', () => {
 });
 
 test('probe tells AICC, another server and a free port apart', async (context) => {
-  const app = createApp(':memory:');
+  const app = createApp(':memory:', { codexExecutable: null, claudeExecutable: null, ollamaHost: 'http://127.0.0.1:9' });
   context.after(() => app.close());
   const aicc = await app.listen({ host: '127.0.0.1', port: 0 });
   assert.equal(await probe(aicc), 'aicc');

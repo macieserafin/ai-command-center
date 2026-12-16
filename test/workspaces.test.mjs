@@ -26,7 +26,7 @@ test('workspace registration checks origin, session, and path and survives resta
   const file = join(directory, 'file.txt');
   await mkdir(workspace);
   await writeFile(file, 'fixture');
-  const app = createApp(databaseFile);
+  const app = createApp(databaseFile, { codexExecutable: null, claudeExecutable: null, ollamaHost: 'http://127.0.0.1:9' });
   let reopened;
   context.after(async () => {
     await app.close();
@@ -63,7 +63,7 @@ test('workspace registration checks origin, session, and path and survives resta
   assert.equal((await post(input)).statusCode, 409);
   await app.close();
 
-  reopened = createApp(databaseFile);
+  reopened = createApp(databaseFile, { codexExecutable: null, claudeExecutable: null, ollamaHost: 'http://127.0.0.1:9' });
   assert.equal((await reopened.inject({ url: WORKSPACES_PATH, headers: { host, cookie } })).statusCode, 401);
   const newCookie = await localSession(reopened);
   const saved = await reopened.inject({ url: WORKSPACES_PATH, headers: { host, cookie: newCookie } });
