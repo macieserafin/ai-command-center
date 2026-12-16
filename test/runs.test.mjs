@@ -161,7 +161,7 @@ test('a Claude run keeps the provider cost estimate apart from measured usage', 
     /CHECK constraint failed/,
     'an unknown billing mode is rejected',
   );
-  assert.equal(queued.outcome === undefined || queued.outcome === 'created', true);
+  assert.equal(queued.outcome, 'created');
 });
 
 test('reasoning is stored as its own event kind after the v10 migration', (context) => {

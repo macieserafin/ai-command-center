@@ -91,6 +91,7 @@ test('without a login or a key the card says how to sign in', { timeout: 15000 }
   const nothing = await checkClaude(fakeClaude, 1, { ...process.env, ANTHROPIC_API_KEY: '' });
   assert.equal(nothing.state, 'unavailable');
   assert.match(nothing.detail, /claude auth login/);
+  assert.match(nothing.detail, /ANTHROPIC_API_KEY/);
   assert.match(nothing.detail, /nie widzi danych logowania/);
   const forced = await checkClaude(fakeClaude, 1, { ...process.env, AICC_CLAUDE_AUTH: 'subscription' });
   assert.equal(forced.state, 'unavailable', 'the key does not stand in for a missing login');
@@ -135,9 +136,6 @@ test('provider check needs the CLI, a recent version and an API key', { timeout:
   assert.equal(ready.mode, 'Klucz API');
   assert.deepEqual(ready.models.map((model) => model.name), ['sonnet', 'opus', 'haiku']);
   assert.equal(JSON.stringify(ready).includes(key), false, 'the key never leaves the environment');
-  const noKey = await checkClaude(fakeClaude, 1, { ...process.env, ANTHROPIC_API_KEY: '' });
-  assert.equal(noKey.state, 'unavailable');
-  assert.match(noKey.detail, /ANTHROPIC_API_KEY/);
 });
 
 test('a turn streams the answer, logs read tools and reports usage with a cost estimate', { timeout: 15000 }, async (context) => {
@@ -197,8 +195,7 @@ test('cancel ends every process; a lost process is interrupted, one that never s
   const cancelled = await running;
   assert.equal(cancelled.at(-1).kind, 'cancelled');
   assert.match(cancelled.at(-1).message, /Proces Claude Code zatrzymany/);
-  await sleep(200);
-  assert.equal(alive(grandchild), false, 'no process outlives the run');
+  await context.waitFor(() => assert.ok(!alive(grandchild), 'provider child still running'), { timeout: 3000 });
 
   const crashed = await turn(workspace, 'crash');
   assert.equal(crashed.at(-1).kind, 'interrupted');

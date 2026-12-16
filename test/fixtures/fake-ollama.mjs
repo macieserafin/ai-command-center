@@ -3,7 +3,7 @@
 // - no-usage:latest    answers without usage counters
 // - slow:latest        sends one chunk and then waits until the client disconnects
 // - broken:latest      sends one chunk and closes the connection without `done`
-// - thinker:latest     streams reasoning (`message.thinking`) for over a second, then the answer
+// - thinker:latest     streams reasoning (`message.thinking`), then the answer
 // - tagged:latest      writes its reasoning as <think>…</think> inside the answer text, split across chunks
 // /api/pull streams progress in two layers and installs the model; Mistral Small pulls slowly until the client leaves;
 // Tests can hold both chat and pull responses before their HTTP headers.
@@ -79,7 +79,6 @@ export function startFakeOllama(port = 0, { extraModels = [], holdHeaders = fals
       if (model === 'thinker:latest') {
         for (const thinking of ['Użytkownik ', 'pyta, ', 'odpowiem.']) {
           response.write(line({ model, created_at: new Date().toISOString(), message: { role: 'assistant', content: '', thinking }, done: false }));
-          await sleep(600);
         }
       }
       if (model === 'tagged:latest') {
