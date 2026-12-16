@@ -58,7 +58,7 @@ async function start(context, options = {}) {
   const cancel = async (job, label) => {
     const response = await call(cancelPath(job.id), { method: 'POST', body: '{}' });
     const describe = (status) => `${label}: cancel HTTP ${response.status}, status ${status}, ${Date.now() - Date.parse(job.createdAt)} ms since enqueue`;
-    assert.equal(response.status, 202, describe(response.body?.run?.status));
+    assert.equal(response.status, 202, describe(response.body?.status));
     assert.ok(['cancelling', 'cancelled'].includes(response.body.status), describe(response.body.status));
     const done = await until(job.id, (current) => !active(current.status));
     const history = await events(job.id);

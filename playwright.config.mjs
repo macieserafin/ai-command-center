@@ -42,6 +42,7 @@ export default defineConfig({
         CODEX_HOME: process.env.AICC_E2E_CODEX_HOME,
         AICC_CLAUDE_PATH: fakeClaude,
         CLAUDE_CONFIG_DIR: process.env.AICC_E2E_CLAUDE_CONFIG,
+        AICC_CLAUDE_AUTH: '',
         ANTHROPIC_API_KEY: 'sk-ant-e2e-fixture',
         AICC_CLAUDE_MAX_BUDGET_USD: '0.5',
       },

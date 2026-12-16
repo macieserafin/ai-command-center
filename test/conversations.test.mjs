@@ -43,7 +43,8 @@ async function settle(call, conversationId) {
 }
 
 test('a chat collects its messages in order, names itself and keeps tasks apart', { timeout: 15000 }, async (context) => {
-  const { call, workspace } = await start(context);
+  // Keep the HTTP API and database, but let the test finish the first turn.
+  const { call, workspace, directory } = await start(context, { parallel: { demo: 0 } });
   const created = await call(CONVERSATIONS_PATH, { method: 'POST', body: JSON.stringify({ workspaceId: workspace.id }) });
   assert.equal(created.status, 201);
   assert.equal(created.body.title, '');
@@ -60,16 +61,21 @@ test('a chat collects its messages in order, names itself and keeps tasks apart'
   const task = await call(RUNS_PATH, { method: 'POST', headers: { 'idempotency-key': 't1' }, body: JSON.stringify({ workspaceId: workspace.id, prompt: 'zadanie' }) });
   assert.equal(task.body.conversationId, null);
 
-  let detail;
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    detail = (await call(`${CONVERSATIONS_PATH}/${chat.id}`)).body;
-    if (detail.messages.every((message) => message.run.status === 'succeeded')) break;
-    await sleep(50);
+  const db = openDatabase(join(directory, 'aicc.sqlite'));
+  try {
+    const runs = createRunStore(db);
+    const now = Date.now();
+    const claim = runs.claim(now, 10_000);
+    assert.equal(claim.runId, first.body.id);
+    assert.equal(runs.complete(claim.runId, claim.token, 'succeeded', 'ok', now), true);
+  } finally {
+    db.close();
   }
+  let detail = (await call(`${CONVERSATIONS_PATH}/${chat.id}`)).body;
   assert.equal(detail.conversation.title, 'Pierwsze pytanie o projekt');
   assert.deepEqual(detail.messages.map((message) => message.prompt), ['Pierwsze pytanie o projekt']);
   assert.equal(detail.messages[0].run.status, 'succeeded');
-  await send('Drugie', 'm2');
+  assert.equal((await send('Drugie', 'm2')).status, 202);
   detail = (await call(`${CONVERSATIONS_PATH}/${chat.id}`)).body;
   assert.deepEqual(detail.messages.map((message) => message.prompt), ['Pierwsze pytanie o projekt', 'Drugie']);
   assert.equal(detail.conversation.title, 'Pierwsze pytanie o projekt', 'later messages keep the title');
@@ -112,33 +118,29 @@ test('chat titles are one line of at most 60 characters', () => {
   assert.ok(long.endsWith('…'));
 });
 
-test('switching agents mid-chat hands the whole conversation to the next agent', { timeout: 30000 }, async (context) => {
+test('switching agents forwards the answers and keeps reasoning out of the conversation history', { timeout: 30000 }, async (context) => {
   const ollama = await startFakeOllama();
   context.after(() => ollama.close());
   const { call, workspace, directory } = await start(context, { ollamaHost: ollama.host, claudeExecutable: fakeClaude, claudeBudgetUsd: 0.5 });
   const config = join(directory, 'claude-config');
   await mkdir(config);
   await writeFile(join(config, 'flags.json'), '{}');
-  const previous = { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY };
-  process.env.CLAUDE_CONFIG_DIR = config;
-  process.env.ANTHROPIC_API_KEY = 'sk-ant-chat-fixture';
-  context.after(() => {
-    for (const [name, value] of Object.entries(previous)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  });
+  await withHome(context, 'CLAUDE_CONFIG_DIR', config);
+  await withHome(context, 'ANTHROPIC_API_KEY', 'sk-ant-chat-fixture');
 
   const chat = (await call(CONVERSATIONS_PATH, { method: 'POST', body: JSON.stringify({ workspaceId: workspace.id }) })).body;
   const send = async (key, prompt, provider, model) => {
-    await call(RUNS_PATH, {
+    const posted = await call(RUNS_PATH, {
       method: 'POST', headers: { 'idempotency-key': key },
       body: JSON.stringify({ workspaceId: workspace.id, conversationId: chat.id, prompt, provider, model }),
     });
+    assert.equal(posted.status, 202, provider);
     return settle(call, chat.id);
   };
 
-  await send('1', 'Jak się nazywa projekt?', 'ollama', 'demo-model:latest');
+  const first = (await send('1', 'Jak się nazywa projekt?', 'ollama', 'thinker:latest')).messages[0];
+  assert.equal(first.thinking, 'Użytkownik pyta, odpowiem.');
+  assert.equal(first.reply, 'Echo: Jak się nazywa projekt?.');
   assert.deepEqual(ollama.state.lastMessages, [{ role: 'user', content: 'Jak się nazywa projekt?' }], 'the first message has no history');
 
   const second = await send('2', 'Przeczytaj README', 'claude', 'sonnet');
@@ -147,12 +149,20 @@ test('switching agents mid-chat hands the whole conversation to the next agent',
   const runs = (await readFile(join(config, 'state.jsonl'), 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((entry) => entry.argv);
   const claudePrompt = runs.at(-1).prompt;
   assert.match(claudePrompt, /### Użytkownik\nJak się nazywa projekt\?/);
-  assert.match(claudePrompt, /### Ollama · demo-model:latest\nEcho: Jak się nazywa projekt\?\./);
+  assert.doesNotMatch(claudePrompt, /Użytkownik pyta, odpowiem/);
+  assert.match(claudePrompt, /### Ollama · thinker:latest\nEcho: Jak się nazywa projekt\?\./);
   assert.ok(claudePrompt.endsWith('### Nowa wiadomość użytkownika\nPrzeczytaj README'));
 
-  await send('3', 'Podsumuj', 'ollama', 'demo-model:latest');
-  assert.deepEqual(ollama.state.lastMessages.map((message) => message.role), ['user', 'assistant', 'user', 'assistant', 'user']);
-  assert.equal(ollama.state.lastMessages[3].content, 'Sprawdzam plik.\n\nREADME opisuje projekt.', 'the Claude answer reaches Ollama');
+  const plain = (await send('3', 'Podsumuj', 'ollama', 'demo-model:latest')).messages[2];
+  assert.equal(plain.thinking, '');
+  assert.equal(plain.thinkingSeconds, null);
+  assert.deepEqual(ollama.state.lastMessages, [
+    { role: 'user', content: 'Jak się nazywa projekt?' },
+    { role: 'assistant', content: 'Echo: Jak się nazywa projekt?.' },
+    { role: 'user', content: 'Przeczytaj README' },
+    { role: 'assistant', content: 'Sprawdzam plik.\n\nREADME opisuje projekt.' },
+    { role: 'user', content: 'Podsumuj' },
+  ], 'only the answers reach the next turn');
 
   await send('4', 'Zepsuty model', 'ollama', 'broken:latest');
   await send('5', 'Dalej', 'ollama', 'demo-model:latest');
@@ -286,29 +296,6 @@ test('Codex resumes read-only and starts over if its thread is lost', { timeout:
   await writeFile(join(codexHome, 'flags.json'), JSON.stringify({ resume: 'missing' }));
   await send('Codex trzy', 'codex');
   assert.equal((await observed(codexHome)).filter((entry) => entry.threadStart).length, 2, 'a lost thread starts over with the history');
-});
-
-test('a reasoning model keeps its reasoning with the message, out of the history sent to agents', { timeout: 20000 }, async (context) => {
-  const ollama = await startFakeOllama();
-  context.after(() => ollama.close());
-  const { call, workspace } = await start(context, { ollamaHost: ollama.host });
-  const chat = (await call(CONVERSATIONS_PATH, { method: 'POST', body: JSON.stringify({ workspaceId: workspace.id }) })).body;
-  const send = (key, prompt, model) => call(RUNS_PATH, {
-    method: 'POST', headers: { 'idempotency-key': key },
-    body: JSON.stringify({ workspaceId: workspace.id, conversationId: chat.id, prompt, provider: 'ollama', model }),
-  }).then(() => settle(call, chat.id));
-  const first = (await send('r1', 'Pytanie', 'thinker:latest')).messages[0];
-  assert.equal(first.thinking, 'Użytkownik pyta, odpowiem.');
-  assert.equal(first.reply, 'Echo: Pytanie.');
-  await send('r2', 'Dalej', 'demo-model:latest');
-  assert.deepEqual(ollama.state.lastMessages, [
-    { role: 'user', content: 'Pytanie' },
-    { role: 'assistant', content: 'Echo: Pytanie.' },
-    { role: 'user', content: 'Dalej' },
-  ], 'only the answer reaches the next turn');
-  const plain = (await settle(call, chat.id)).messages[1];
-  assert.equal(plain.thinking, '');
-  assert.equal(plain.thinkingSeconds, null);
 });
 
 test('thinking time runs from the first reasoning to the first answer text; one burst has none', (context) => {
