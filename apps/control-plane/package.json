@@ -10,9 +10,10 @@
   },
   "dependencies": {
     "@aicc/contracts": "workspace:*",
+    "@aicc/providers": "workspace:*",
     "@aicc/storage": "workspace:*",
     "@fastify/static": "11.0.0",
-    "fastify": "5.12.8",
-    "@aicc/providers": "workspace:*"
+    "diff": "^9.0.0",
+    "fastify": "5.12.8"
   }
 }

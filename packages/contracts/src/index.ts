@@ -445,3 +445,70 @@ export function modelSettingsSummary(settings: Omit<ModelSettings, 'model'>): st
   ].filter(Boolean);
   return parts.length > 0 ? `Ustawienia modelu: ${parts.join(', ')}.` : null;
 }
+
+/** GET: the project's files, read-only. */
+export function workspaceFilesPath(workspaceId: string): string {
+  return `${WORKSPACES_PATH}/${encodeURIComponent(workspaceId)}/files`;
+}
+
+/** GET `?path=`: a read-only preview of one file of the project. */
+export function workspaceFilePath(workspaceId: string): string {
+  return `${WORKSPACES_PATH}/${encodeURIComponent(workspaceId)}/file`;
+}
+
+/** GET: what changed in the project against its last commit. */
+export function workspaceChangesPath(workspaceId: string): string {
+  return `${WORKSPACES_PATH}/${encodeURIComponent(workspaceId)}/changes`;
+}
+
+/** Files AICC never opens or shows the content of: keys, certificates and secrets by name. */
+export function isLockedPath(path: string): boolean {
+  const parts = path.toLowerCase().split(/[\\/]/);
+  const name = parts.at(-1) ?? '';
+  return parts.includes('.git') || name.startsWith('.env') || /^id_(?:rsa|dsa|ecdsa|ed25519|xmss)/.test(name) || /\.(pem|key|p12|pfx)$/.test(name) ||
+    name.includes('credentials') || name.includes('secret');
+}
+
+export const PREVIEW_LIMIT_BYTES = 1024 * 1024;
+
+export interface ProjectFile {
+  /** Relative to the project folder, with `/`. */
+  path: string;
+  locked: boolean;
+}
+
+export interface FileTree {
+  /** Whether the list comes from Git (tracked and not ignored files) or from walking the folder. */
+  git: boolean;
+  files: ProjectFile[];
+  /** More files than AICC lists. */
+  truncated: boolean;
+}
+
+export interface FilePreview {
+  path: string;
+  kind: 'text' | 'binary' | 'too-large';
+  size: number;
+  /** The text; null for a binary or too large file. */
+  content: string | null;
+}
+
+export type ChangeStatus = 'modified' | 'added' | 'deleted' | 'untracked' | 'conflict';
+
+export interface ChangedFile {
+  path: string;
+  status: ChangeStatus;
+  /** Lines added and removed; null for a binary file or one AICC did not read. */
+  added: number | null;
+  removed: number | null;
+  locked: boolean;
+  /** Unified diff against the last commit; null for a secret, a binary or too large file, or past the limit. */
+  patch: string | null;
+}
+
+export interface ChangesState {
+  git: boolean;
+  files: ChangedFile[];
+  /** Some diffs were left out because the changes are too large to show. */
+  truncated: boolean;
+}

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -443,4 +444,43 @@ test('model settings save per model with checked ranges and go back to the defau
 
   const others = page.getByRole('region', { name: 'Inne zainstalowane modele' });
   await expect(others.getByText('Ustawienia modelu').first()).toBeVisible();
+});
+
+test('the project shows its files read-only with secrets locked, and its changes as a diff', async ({ page }) => {
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=AICC e2e', '-c', 'user.email=e2e@example.invalid', '-c', 'core.autocrlf=false', ...args], { cwd: projectDirectory, stdio: 'pipe' });
+  let changesRequests = 0;
+  page.on('request', (request) => { if (/\/api\/v1\/workspaces\/[^/]+\/changes$/.test(request.url())) changesRequests += 1; });
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'Główna nawigacja' }).getByRole('link', { name: 'Projekt E2E' }).click();
+  const changeTab = page.getByRole('navigation', { name: 'Widoki projektu' }).getByRole('link', { name: /^Zmiany/ });
+  await expect(changeTab).toBeVisible();
+  expect(changesRequests, 'opening a project must not request the diff').toBe(0);
+  await changeTab.click();
+  await expect(page.getByText('Projekt nie jest repozytorium Git')).toBeVisible();
+
+  await writeFile(join(projectDirectory, 'notatki.md'), 'jeden\ndwa\n');
+  await writeFile(join(projectDirectory, '.env'), 'TOKEN=e2e-tajne\n');
+  git('init', '-q');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'start');
+  await writeFile(join(projectDirectory, 'notatki.md'), 'jeden\nDWA\ntrzy\n');
+
+  await page.getByRole('navigation', { name: 'Widoki projektu' }).getByRole('link', { name: 'Pliki' }).click();
+  const files = page.getByRole('navigation', { name: 'Pliki projektu' });
+  await expect(files.getByText('🔒 .env')).toBeVisible();
+  await files.getByRole('button', { name: 'notatki.md' }).click();
+  await expect(page.getByRole('region', { name: 'Podgląd notatki.md' })).toContainText('trzy');
+
+  await changeTab.click();
+  const changes = page.getByRole('region', { name: 'Zmiany w projekcie' });
+  await expect(page.getByRole('navigation', { name: 'Widoki projektu' }).getByRole('link', { name: 'Zmiany (1)' })).toBeVisible();
+  const change = changes.getByRole('listitem').filter({ hasText: 'notatki.md' });
+  await expect(change).toContainText('zmieniony');
+  await expect(change).toContainText('+2');
+  await expect(change).toContainText('−1');
+  await expect(change.getByRole('row', { name: '+DWA' })).toBeVisible();
+  await expect(change.getByRole('row', { name: '-dwa' })).toBeVisible();
+  await expect(page.getByText('e2e-tajne')).toHaveCount(0);
+  await writeFile(join(projectDirectory, 'notatki.md'), 'dalsza zmiana\n');
+  await expect(change.getByRole('row', { name: '+dalsza zmiana' })).toBeVisible({ timeout: 12000 });
 });

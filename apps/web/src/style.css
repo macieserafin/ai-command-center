@@ -307,3 +307,21 @@ button.danger { background: var(--error); border-color: var(--error); color: #ff
 .model-settings form { display: grid; gap: 0.25rem; margin-top: 0.5rem; }
 .model-settings input, .model-settings textarea { width: 100%; }
 .plain-list .model-settings { margin-left: 0; }
+.files-layout { display: grid; grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr); gap: 1rem; align-items: start; }
+@media (max-width: 720px) { .files-layout { grid-template-columns: minmax(0, 1fr); } }
+.files-nav { max-height: 70vh; overflow: auto; }
+.file-tree { list-style: none; margin: 0; padding-left: 0.9rem; }
+.files-nav > .file-tree { padding-left: 0; }
+.file-tree summary { cursor: pointer; }
+.file-tree .file { background: none; border: 0; padding: 0.1rem 0.2rem; font: inherit; color: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.file-tree .file[aria-current] { background: var(--accent-soft, rgba(80, 120, 255, 0.15)); border-radius: 4px; }
+.file-tree .locked { color: var(--muted); cursor: default; }
+.file-content, .diff { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.82rem; overflow: auto; max-height: 70vh; white-space: pre; margin: 0; }
+.changes { list-style: none; padding: 0; display: grid; gap: 0.6rem; }
+.change summary { cursor: pointer; overflow-wrap: anywhere; }
+.diff { margin-top: 0.5rem; }
+.diff-hunk { color: var(--muted); }
+.diff-add { background: rgba(46, 160, 67, 0.18); }
+.diff-del { background: rgba(248, 81, 73, 0.18); }
+.diff-count-add { color: var(--ok); }
+.diff-count-del { color: var(--error); }

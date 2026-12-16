@@ -1,3 +1,4 @@
+import { registerFileRoutes } from './file-routes.js';
 import { registerModelSettingsRoutes } from './model-settings-routes.js';
 import type { TerminalPlatform } from '@aicc/contracts';
 import { freshEnvironment, userVariables } from './environment.js';
@@ -84,6 +85,7 @@ export function createApp(databaseFile = getDatabaseFile(), options: AppOptions 
     openTerminal: options.openTerminal ?? (async (directory, command) => openTerminal(directory, command, await environment())),
     aiccDirectory,
   });
+  registerFileRoutes(app, session, { workspaceDirectory: (id) => workspaces.list().find((workspace) => workspace.id === id)?.directory ?? null });
   registerSetupRoutes(app, session, {
     platform: (['win32', 'darwin'].includes(process.platform) ? process.platform : 'linux') as TerminalPlatform,
     aiccDirectory,
