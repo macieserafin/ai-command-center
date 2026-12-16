@@ -138,8 +138,7 @@ test('cancel interrupts the turn and ends every process it started', { timeout: 
     const outputs = await running;
     assert.equal(outputs.at(-1).kind, kind, prompt);
     assert.match(outputs.at(-1).message, expected);
-    await sleep(200);
-    assert.equal(alive(grandchild), false, `${prompt}: no process outlives the run`);
+    await context.waitFor(() => assert.ok(!alive(grandchild), 'provider child still running'), { timeout: 3000 });
   }
 });
 

@@ -7,7 +7,7 @@ import { createApp } from '../apps/control-plane/dist/app.js';
 import { isControlPlaneHealth } from '../packages/contracts/dist/index.js';
 
 test('serves the built web app and health endpoint on loopback', async (context) => {
-  const app = createApp(':memory:');
+  const app = createApp(':memory:', { codexExecutable: null, claudeExecutable: null, ollamaHost: 'http://127.0.0.1:9' });
   context.after(() => app.close());
   const address = await app.listen({ host: '127.0.0.1', port: 0 });
 
@@ -33,7 +33,7 @@ test('serves the built web app and health endpoint on loopback', async (context)
 });
 
 test('rejects requests with a nonlocal Host header', async (context) => {
-  const app = createApp(':memory:');
+  const app = createApp(':memory:', { codexExecutable: null, claudeExecutable: null, ollamaHost: 'http://127.0.0.1:9' });
   context.after(() => app.close());
   const response = await app.inject({ url: '/api/health', headers: { host: 'example.invalid' } });
   assert.equal(response.statusCode, 403);
