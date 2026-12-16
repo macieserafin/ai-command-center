@@ -319,3 +319,45 @@ export interface PullState {
   percent: number | null;
   error: string | null;
 }
+
+/** POST opens a terminal in a project (or the home folder), optionally running a catalogue command. */
+export const TERMINAL_PATH = '/api/v1/terminal';
+export type TerminalPlatform = 'win32' | 'darwin' | 'linux';
+
+/** A command AICC may run in a terminal. Only these, by id: AICC never runs agent or file text. */
+export interface TerminalCommand {
+  label: string;
+  /** The command per system; `{model}` is replaced by a catalogue model name. */
+  command: Partial<Record<TerminalPlatform, string>>;
+  /** Takes a model from the Uncensored catalogue. */
+  model?: true;
+  /** Downloads and runs a script from the network or needs sudo: the owner confirms the exact command first. */
+  confirm?: true;
+}
+
+export const TERMINAL_COMMANDS = {
+  'ollama-serve': { label: 'Uruchom serwer Ollama', command: { win32: 'ollama serve', darwin: 'ollama serve', linux: 'ollama serve' } },
+  'ollama-list': { label: 'Lista modeli Ollama', command: { win32: 'ollama list', darwin: 'ollama list', linux: 'ollama list' } },
+  'ollama-ps': { label: 'Modele w pamięci', command: { win32: 'ollama ps', darwin: 'ollama ps', linux: 'ollama ps' } },
+  'ollama-run': { label: 'Rozmowa z modelem w terminalu', command: { win32: 'ollama run {model}', darwin: 'ollama run {model}', linux: 'ollama run {model}' }, model: true },
+} satisfies Record<string, TerminalCommand>;
+export type TerminalCommandId = keyof typeof TERMINAL_COMMANDS;
+
+export interface TerminalRequest {
+  workspaceId?: string;
+  commandId?: TerminalCommandId;
+  model?: string;
+  /** Required for commands marked `confirm`. */
+  confirmed?: boolean;
+}
+
+/** `opened`: the terminal started. `copy`: no terminal was found; the owner runs the command by hand. */
+export type TerminalResult = { state: 'opened'; terminal: string } | { state: 'copy'; command: string | null; directory: string };
+
+/** The command text for this system, or null when the catalogue has none for it. */
+export function terminalCommandText(id: TerminalCommandId, platform: TerminalPlatform, model?: string): string | null {
+  const entry: TerminalCommand = TERMINAL_COMMANDS[id];
+  const text = entry.command[platform];
+  if (!text) return null;
+  return entry.model ? text.replace('{model}', model ?? '') : text;
+}

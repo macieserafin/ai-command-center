@@ -363,3 +363,23 @@ test('a slow download shows its progress and can be stopped', async ({ page }) =
   await expect(card).toContainText('Pobieranie przerwane');
   await expect(card.getByRole('button', { name: 'Pobierz' })).toBeEnabled();
 });
+
+test('terminal buttons ask AICC for a terminal in the project or for a catalogue command, and show the command when none is found', async ({ page }) => {
+  const requests = [];
+  await page.route('**/api/v1/terminal', async (route) => {
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    await route.fulfill({ json: body.commandId ? { state: 'copy', command: 'ollama run huihui_ai/qwen3.5-abliterated:9b', directory: '/home/test' } : { state: 'opened', terminal: 'wt.exe' } });
+  });
+  await page.goto('/');
+  await page.getByRole('navigation', { name: 'Główna nawigacja' }).getByRole('link', { name: 'Projekt E2E' }).click();
+  await page.getByRole('button', { name: '⌨ Otwórz terminal' }).click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0].workspaceId).toMatch(/^[a-f0-9-]{36}$/);
+
+  await page.goto('/#/uncensored');
+  const card = page.getByRole('list', { name: 'Katalog modeli' }).getByRole('listitem').filter({ hasText: 'Qwen 3.5 9B Abliterated' });
+  await card.getByRole('button', { name: '▶ Uruchom w terminalu' }).click();
+  await expect(card.getByRole('status').filter({ hasText: 'Nie znaleziono terminala' })).toContainText('ollama run huihui_ai/qwen3.5-abliterated:9b');
+  expect(requests[1]).toEqual({ commandId: 'ollama-run', model: 'huihui_ai/qwen3.5-abliterated:9b' });
+});
